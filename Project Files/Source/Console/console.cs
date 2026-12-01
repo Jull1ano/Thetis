@@ -45174,6 +45174,90 @@ namespace Thetis
                     };
                     tf.Start();
                 }
+                else if (parts[0] == "scaledrag")
+                {
+                    // scaledrag: real press / move / release on the dBm scale: the upper half moves only the top, the lower
+                    // half only the bottom, the dBm grabbed ends under the mouse; the dead zone; the exact middle; the drag
+                    // going on off the scale (no tuning); RX2; the hover cursor. Grid values restored at the end.
+                    System.Globalization.CultureInfo ci = System.Globalization.CultureInfo.InvariantCulture;
+                    float keepMax1 = Display.SpectrumGridMax, keepMin1 = Display.SpectrumGridMin;
+                    float keepMax2 = Display.RX2SpectrumGridMax, keepMin2 = Display.RX2SpectrumGridMin;
+                    bool keepRx2 = RX2Enabled;
+                    Action<int, int, MouseButtons> mv = (x, y, b) => pnlDisplay_MouseMove(pnlDisplay, new MouseEventArgs(b, 0, x, y, 0));
+                    Action<int, int> down = (x, y) => pnlDisplay_MouseDown(pnlDisplay, new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
+                    Action<int, int> up = (x, y) => pnlDisplay_MouseUp(pnlDisplay, new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
+                    Func<int, float> gmax = (rx) => rx == 2 ? Display.RX2SpectrumGridMax : Display.SpectrumGridMax;
+                    Func<int, float> gmin = (rx) => rx == 2 ? Display.RX2SpectrumGridMin : Display.SpectrumGridMin;
+                    Func<int, float, float> dbAt = (rx, y) => rx == 2 ? PixelToRx2Db(y) : PixelToDb(y);
+                    Action<int> setScale = (rx) =>
+                    {
+                        if (rx == 2) { SetupForm.RX2DisplayGridMax = -40; SetupForm.RX2DisplayGridMin = -140; }
+                        else { SetupForm.DisplayGridMax = -40; SetupForm.DisplayGridMin = -140; }
+                    };
+                    // what: start at fraction fy of the scale's height, moves in px; want: "top", "bottom" or "none"
+                    Action<int, string, float, int[], int, string> gesture = (rx, what, fy, moves, dxEnd, want) =>
+                    {
+                        setScale(rx);
+                        float top, h;
+                        forkScaleArea(rx, out top, out h);
+                        int x = rx == 2 ? (RX2display_grid_x + RX2display_grid_w) / 2 : (RX1display_grid_x + RX1display_grid_w) / 2;
+                        int y0 = (int)Math.Round(top + fy * h);
+                        double vfo = VFOAFreq;
+                        mv(x, y0, MouseButtons.None);
+                        bool sizeNS = pnlDisplay.Cursor == Cursors.SizeNS;
+                        float max0 = gmax(rx), min0 = gmin(rx);
+                        float grab = dbAt(rx, y0);
+                        down(x, y0);
+                        int y = y0, xe = x;
+                        foreach (int dy in moves) { y = y0 + HighDpi.Px(dy); mv(x, y, MouseButtons.Left); }
+                        if (dxEnd != 0) { xe = x + HighDpi.Px(dxEnd); mv(xe, y, MouseButtons.Left); }
+                        float max1 = gmax(rx), min1 = gmin(rx);
+                        float under = dbAt(rx, y);
+                        up(xe, y);
+                        bool topMoved = Math.Abs(max1 - max0) > 0.5f, botMoved = Math.Abs(min1 - min0) > 0.5f;
+                        bool ok = want == "top" ? (topMoved && !botMoved && Math.Abs(under - grab) <= 1.5f) :
+                                  want == "bottom" ? (botMoved && !topMoved && Math.Abs(under - grab) <= 1.5f) :
+                                  (!topMoved && !botMoved);
+                        ok = ok && sizeNS && VFOAFreq == vfo;
+                        HighDpi.Log("scaledrag " + (ok ? "PASS" : "FAIL") + " RX" + rx + " " + what + ": press y " + y0 + " (" + fy.ToString("0.00", ci) + " of " + h + " px) end y " + y +
+                            " | top " + max0 + " -> " + max1 + ", bottom " + min0 + " -> " + min1 + " | grabbed " + grab.ToString("0.0", ci) + " dBm, under the mouse at the end " +
+                            under.ToString("0.0", ci) + " | hover cursor SizeNS " + sizeNS + ", VFO kept " + (VFOAFreq == vfo) + " (want " + want + ")");
+                    };
+                    List<Action> plan = new List<Action>();
+                    plan.Add(() => { if (RX2Enabled) RX2Enabled = false; HighDpi.Log("scaledrag display " + Display.CurrentDisplayMode + " RX1 height " + Display.RX1DisplayHeight); });
+                    plan.Add(() => gesture(1, "upper half, up 60 px", 0.25f, new int[] { -3, -20, -60 }, 0, "top"));
+                    plan.Add(() => gesture(1, "upper half, down 60 px", 0.25f, new int[] { 3, 20, 60 }, 0, "top"));
+                    plan.Add(() => gesture(1, "lower half, down 60 px", 0.75f, new int[] { 3, 20, 60 }, 0, "bottom"));
+                    plan.Add(() => gesture(1, "lower half, up 60 px", 0.75f, new int[] { -3, -20, -60 }, 0, "bottom"));
+                    plan.Add(() => gesture(1, "dead zone, 1 px", 0.75f, new int[] { 1 }, 0, "none"));
+                    plan.Add(() => gesture(1, "exact middle, up 40 px", 0.5f, new int[] { -3, -40 }, 0, "top"));
+                    plan.Add(() => gesture(1, "upper half, up 40 px then 400 px right over the spectrum", 0.25f, new int[] { -3, -40 }, 400, "top"));
+                    plan.Add(() => gesture(1, "lower half, far below the scale", 0.75f, new int[] { 3, 60, 200 }, 0, "bottom"));
+                    plan.Add(() => { RX2Enabled = true; });
+                    plan.Add(() => gesture(2, "upper half, up 40 px", 0.25f, new int[] { -3, -40 }, 0, "top"));
+                    plan.Add(() => gesture(2, "lower half, down 40 px", 0.75f, new int[] { 3, 40 }, 0, "bottom"));
+                    plan.Add(() =>
+                    {
+                        SetupForm.DisplayGridMax = keepMax1; SetupForm.DisplayGridMin = keepMin1;
+                        SetupForm.RX2DisplayGridMax = keepMax2; SetupForm.RX2DisplayGridMin = keepMin2;
+                        RX2Enabled = keepRx2;
+                        HighDpi.Log("scaledrag restored " + keepMax1 + " / " + keepMin1);
+                    });
+                    int step = 0;
+                    System.Windows.Forms.Timer ts = new System.Windows.Forms.Timer();
+                    ts.Interval = 800;
+                    ts.Tick += (s9, e9) =>
+                    {
+                        if (IsDisposed || Disposing || !Visible) { ts.Stop(); return; }
+                        if (step < plan.Count)
+                        {
+                            try { plan[step++](); }
+                            catch (Exception ex) { HighDpi.Log("scaledrag FAIL exception: " + ex.Message); }
+                        }
+                        else { ts.Stop(); HighDpi.Log("scaledrag done"); }
+                    };
+                    ts.Start();
+                }
                 else if (parts[0] == "vfoleave2")
                 {
                     // vfoleave2: the mouse leaves the small digits onto the box's edge right of them (the leave keeps the
@@ -47965,6 +48049,64 @@ namespace Thetis
         // The passband: between the VFO line (+-3 px) and the far filter edge; the edges themselves stay filter drags.
         private int _forkPbHold;        // 0 none, 1 RX1, 2 RX2: pressed inside that passband, not moved far enough yet
         private int _forkPbPressX;
+        // Jull1ano fork: a drag on the dBm scale (left button) stretches it: the upper half moves only the top, the lower
+        // half only the bottom, and the dBm value grabbed stays under the mouse (as AltSDR rc62). Stock moved both ends
+        // together, one grid step per 10 px. The half is decided at the press (the exact middle counts as the top); a move
+        // under 2 px changes nothing until the first real move; the drag goes on wherever the mouse is until release.
+        // Stock limits: -200 .. +200 dBm, at least 24 dB between top and bottom.
+        private int _forkScaleRx;       // the receiver the drag started on (1 / 2), while gridminmaxadjust
+        private bool _forkScaleMoved;   // past the 2 px dead zone
+
+        // the scale's area on the display: its top and height in pnlDisplay pixels (as PixelToDb / PixelToRx2Db)
+        private void forkScaleArea(int rx, out float top, out float h)
+        {
+            if (rx == 2)
+            {
+                top = Display.RX1DisplayHeight;
+                if (Display.CurrentDisplayMode == DisplayMode.PANAFALL) top += Display.RX1DisplayHeight;
+                h = Display.RX2DisplayHeight;
+            }
+            else
+            {
+                top = 0;
+                h = Display.RX1DisplayHeight;
+            }
+            if (h < 1) h = 1;
+        }
+
+        // the scale for the mouse at y (the press and the values at the press: grid_minmax_*); false: in the dead zone
+        private bool forkScaleDrag(int rx, int y, out float max, out float min)
+        {
+            max = grid_minmax_max_y;
+            min = grid_minmax_min_y;
+            int y0 = grid_minmax_drag_start_point.Y;
+            if (!_forkScaleMoved && Math.Abs(y - y0) < HighDpi.Px(2)) return false;
+            _forkScaleMoved = true;
+            float top, h;
+            forkScaleArea(rx, out top, out h);
+            float max0 = grid_minmax_max_y, min0 = grid_minmax_min_y;
+            float span0 = Math.Max(1f, max0 - min0);
+            float grab = max0 - (y0 - top) * span0 / h;        // dBm under the mouse at the press
+            const float MINR = 24f, MAXR = 400f, LO = -200f, HI = 200f;
+            if (y0 > top + 0.5f * h)
+            {
+                // lower half: the top stays, the bottom so that grab sits at the mouse
+                float fr = Math.Max(0.1f, (y - top) / h);
+                float range = Math.Max(MINR, Math.Min(MAXR, (max0 - grab) / fr));
+                min = Math.Max(LO, max0 - range);
+            }
+            else
+            {
+                // upper half: the bottom stays, the top so that grab sits at the mouse
+                float u = Math.Max(0.1f, (top + h - y) / h);
+                float range = Math.Max(MINR, Math.Min(MAXR, (grab - min0) / u));
+                max = Math.Min(HI, min0 + range);
+            }
+            max = (float)Math.Round(max);
+            min = (float)Math.Round(min);
+            return true;
+        }
+
         // Jull1ano fork: the VFO digit under the mouse from where the digits really are - the boxes' own character
         // positions (EM_POSFROMCHAR) - not from GDI+ widths (MeasureString, typographic, minus a guessed 2 px border),
         // which drift from the boxes' GDI text at high DPI: the hover sat left of the mouse, by up to half a digit at the
@@ -52128,6 +52270,12 @@ namespace Thetis
                             break;
                     }
                     // }
+                    if (gridminmaxadjust) // Jull1ano fork: a scale drag starts (forkScaleDrag)
+                    {
+                        _forkScaleRx = rx1_grid_adjust ? 1 : 2;
+                        _forkScaleMoved = false;
+                        next_cursor = Cursors.SizeNS;
+                    }
 
                     if (!_mox)
                     {
@@ -53024,8 +53172,7 @@ namespace Thetis
                             // check if we are over scale on left
                             if (e.X > RX1display_grid_x && e.X < RX1display_grid_w)
                             {
-                                if (gridminmaxadjust || gridmaxadjust) next_cursor = grabbing;
-                                else next_cursor = grab;
+                                next_cursor = Cursors.SizeNS; // Jull1ano fork: the scale stretches (top or bottom), was the hand
                                 rx1_grid_adjust = true;
                                 bHighlightNumberScaleRX1 = true;
                             }
@@ -53077,8 +53224,7 @@ namespace Thetis
                             // check if we are over scale on left
                             if (e.X > RX2display_grid_x && e.X < RX2display_grid_w)
                             {
-                                if (gridminmaxadjust || gridmaxadjust) next_cursor = grabbing;
-                                else next_cursor = grab;
+                                next_cursor = Cursors.SizeNS; // Jull1ano fork: the scale stretches (top or bottom), was the hand
                                 rx2_grid_adjust = true;
                                 bHighlightNumberScaleRX2 = true;
                             }
@@ -53105,30 +53251,22 @@ namespace Thetis
                 //END SPLITTER DRAG
 
                 #region GridAdjust
+                if (gridminmaxadjust && _forkScaleRx != 0) // Jull1ano fork: the scale drag goes on off the scale, until release
+                {
+                    rx1_grid_adjust = _forkScaleRx == 1;
+                    rx2_grid_adjust = _forkScaleRx == 2;
+                    next_cursor = Cursors.SizeNS;
+                }
                 if (rx1_grid_adjust || rx2_grid_adjust)
                 {
                     if (rx1_grid_adjust)
                     {
                         if (gridminmaxadjust)
                         {
-                            int delta_y = e.Y - grid_minmax_drag_start_point.Y;
-                            double delta_db = (delta_y / 10) * Display.SpectrumGridStep;
-                            float val = grid_minmax_max_y;
-                            val += (float)delta_db;
-                            float min_val = grid_minmax_min_y;
-                            min_val += (float)delta_db;
-
-                            if (min_val < -200)
-                            {
-                                min_val = -200;
-                                if (val - min_val < 24) val = min_val + 24;
-                            }
-
-                            if (val > 200)
-                            {
-                                val = 200;
-                                if (val - min_val < 24) min_val = val - 24;
-                            }
+                            // Jull1ano fork: the upper half moves only the top, the lower half only the bottom, the grabbed dBm
+                            // stays under the mouse (forkScaleDrag); stock moved both ends one grid step per 10 px
+                            float val, min_val;
+                            forkScaleDrag(1, e.Y, out val, out min_val);
 
                             if (!tx1_grid_adjust)
                             {
@@ -53208,24 +53346,10 @@ namespace Thetis
                     {
                         if (gridminmaxadjust)
                         {
-                            int delta_y = e.Y - grid_minmax_drag_start_point.Y;
-                            double delta_db = (delta_y / 10) * Display.SpectrumGridStep;
-                            float val = grid_minmax_max_y;
-                            val += (float)delta_db;
-                            float min_val = grid_minmax_min_y;
-                            min_val += (float)delta_db;
-
-                            if (min_val < -200)
-                            {
-                                min_val = -200;
-                                if (val - min_val < 24) val = min_val + 24;
-                            }
-
-                            if (val > 200)
-                            {
-                                val = 200;
-                                if (val - min_val < 24) min_val = val - 24;
-                            }
+                            // Jull1ano fork: the upper half moves only the top, the lower half only the bottom, the grabbed dBm
+                            // stays under the mouse (forkScaleDrag); stock moved both ends one grid step per 10 px
+                            float val, min_val;
+                            forkScaleDrag(2, e.Y, out val, out min_val);
 
                             if (!tx2_grid_adjust)
                             {

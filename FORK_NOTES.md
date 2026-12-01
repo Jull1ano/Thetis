@@ -436,6 +436,16 @@ Memory window: one left click on a row's header (the small field left of the row
 Select or a double click do; every recall from the window centres the view on the VFO (as a right click on
 CTUN). Test hooks: `click:<control>:...`, `memrow:<n>`.
 
+## Dragging the dBm scale (2026-12-01)
+
+A left drag on the dBm scale stretches it, as AltSDR rc62: pressed in the upper half it moves only the top, in the
+lower half only the bottom (decided at the press; the exact middle counts as the top), and the dBm value grabbed
+stays under the mouse. Stock moved both ends together, one grid step per 10 px. A move under 2 px changes nothing
+until the first real move; the drag goes on wherever the mouse goes until release (stock stopped off the scale);
+the cursor over the scale is the up / down arrow. Stock limits: -200 .. +200 dBm, at least 24 dB apart. RX1, RX2
+and the TX scale; Shift still sets the other receiver too; the right drag (top only, stock) is unchanged. Test hook
+THETIS_HIDPI_OPEN=scaledrag.
+
 ## VFO digit hover (2026-11-25)
 
 The digit under the mouse (and the mouse wheel step it picks) comes from where the VFO boxes really draw their
