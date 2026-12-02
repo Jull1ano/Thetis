@@ -111,6 +111,10 @@ app (checkout `thetis-aether`, launcher `run-thetis-aether.bat`); `native-scalin
   from it; the row keeps its outer edges, the px come from the controls with room around their text (one each in
   turn), else the row ends further right where nothing is in the way (with the label over the moved control). Run
   after every layout change; rows placed over each other on purpose are left alone. Log lines "gaps: ...".
+  Every pass starts from the controls' own sizes (2026-12-02): before, each pass shrank from the last result, and
+  Thetis' layout (Expand puts Power / RX2 back, Collapse puts RX2 over Power) made the next pass shrink them again
+  - Power and RX2 ended ~30 px narrower, band / mode buttons 4 px. A refit picture keeps its icon / label at its own
+  proportions (only the plain frame middle is stretched or squeezed). Test hook THETIS_HIDPI_OPEN=gapdrift.
   A button made narrower gets its skin pictures cut to its new width (`Skin.ForkRefit`, nine-slice): the rounded
   ends and side edges kept pixel for pixel, only the middle squeezed (before: the old-size picture drawn centred,
   its side edges cut off).

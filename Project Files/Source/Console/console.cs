@@ -45174,6 +45174,63 @@ namespace Thetis
                     };
                     tf.Start();
                 }
+                else if (parts[0] == "gapdrift")
+                {
+                    // gapdrift: Power / RX2 widths through what the user's session does - gap passes, Collapse / Expand,
+                    // window resizes - first with the old pass (ForkGapsLegacy: each pass from the last result), then the
+                    // fork's (from the controls' own sizes); a picture of the Power panel after each run
+                    string dir = System.IO.Path.GetDirectoryName(Environment.GetEnvironmentVariable("THETIS_HIDPI_LOG") ?? "") ?? "";
+                    Size keepSize = this.Size;
+                    Func<string> sizes = () => "Power " + chkPower.Bounds + " RX2 " + chkRX2.Bounds + " (gap " + (chkRX2.Left - chkPower.Right) + ")";
+                    List<Action> plan = new List<Action>();
+                    Action<string> shot = (name) =>
+                    {
+                        try
+                        {
+                            string full = System.IO.Path.Combine(dir, "gapdrift-full.png");
+                            HighDpi.CaptureForm(this, full);
+                            Rectangle pr = panelPower.Parent.RectangleToScreen(panelPower.Bounds);
+                            pr.Inflate(HighDpi.Px(4), HighDpi.Px(40));
+                            using (Bitmap all = new Bitmap(full))
+                            {
+                                Rectangle crop = new Rectangle(pr.X - this.Left, pr.Y - this.Top, pr.Width, pr.Height);
+                                crop.Intersect(new Rectangle(0, 0, all.Width, all.Height));
+                                using (Bitmap part = all.Clone(crop, all.PixelFormat)) part.Save(System.IO.Path.Combine(dir, "gapdrift-" + name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                            }
+                        }
+                        catch (Exception ex) { HighDpi.Log("gapdrift picture: " + ex.Message); }
+                    };
+                    foreach (bool legacy in new bool[] { true, false })
+                    {
+                        bool lg = legacy;
+                        string tag = lg ? "old" : "fork";
+                        plan.Add(() => { ForkGapsLegacy = lg; forkGaps(); HighDpi.Log("gapdrift " + tag + " start: " + sizes()); });
+                        for (int k = 1; k <= 3; k++)
+                        {
+                            int kk = k;
+                            plan.Add(() => { CollapseDisplay(); forkGaps(); HighDpi.Log("gapdrift " + tag + " collapse " + kk + ": " + sizes()); });
+                            plan.Add(() => { ExpandDisplay(); forkGaps(); HighDpi.Log("gapdrift " + tag + " expand " + kk + ": " + sizes()); });
+                        }
+                        plan.Add(() => { this.Size = new Size(keepSize.Width - HighDpi.Px(300), keepSize.Height); forkGaps(); HighDpi.Log("gapdrift " + tag + " narrower: " + sizes()); });
+                        plan.Add(() => { this.Size = keepSize; forkGaps(); HighDpi.Log("gapdrift " + tag + " back: " + sizes()); });
+                        plan.Add(() => { for (int i = 0; i < 5; i++) forkPlaceBandPanels(); HighDpi.Log("gapdrift " + tag + " 5 band layouts: " + sizes()); shot(tag); });
+                    }
+                    plan.Add(() => { ForkGapsLegacy = false; HighDpi.Log("gapdrift done"); });
+                    int step = 0;
+                    System.Windows.Forms.Timer tg = new System.Windows.Forms.Timer();
+                    tg.Interval = 900;
+                    tg.Tick += (s9, e9) =>
+                    {
+                        if (IsDisposed || Disposing || !Visible) { tg.Stop(); return; }
+                        if (step < plan.Count)
+                        {
+                            try { plan[step++](); }
+                            catch (Exception ex) { HighDpi.Log("gapdrift FAIL exception: " + ex.Message); }
+                        }
+                        else tg.Stop();
+                    };
+                    tg.Start();
+                }
                 else if (parts[0] == "scaledrag")
                 {
                     // scaledrag: real press / move / release on the dBm scale: the upper half moves only the top, the lower
@@ -47630,6 +47687,10 @@ namespace Thetis
         // Rows placed one over the other on purpose (overlapping by more than a few px) are left alone; up / down boxes
         // follow their drop-down (forkTieAtt). Thetis' bounds again with any other skin.
         private readonly Dictionary<Control, Rectangle> _forkGapOrig = new Dictionary<Control, Rectangle>();
+        private readonly Dictionary<Control, Rectangle> _forkGapSet = new Dictionary<Control, Rectangle>();  // as the last pass left them
+        private readonly Dictionary<Control, int> _forkGapPrevW = new Dictionary<Control, int>();          // widths before this pass
+        private readonly HashSet<Control> _forkGapRefit = new HashSet<Control>();
+        public static bool ForkGapsLegacy;  // tests: the old pass (each pass from the last result), to show the drift
         private bool _forkGapping;
         private void forkGaps()
         {
@@ -47651,7 +47712,41 @@ namespace Thetis
                     return;
                 }
                 int gap = Math.Max(1, btnVFOAtoB.Left - chkVFOSplit.Right); // the reference grid's own gap
+                // every pass starts from the controls' own sizes: a control an earlier pass resized gets its width back
+                // first, and its place too unless the layout moved it since (then that place is its own). Before, each
+                // pass shrank from the last result - Thetis' layout puts some back (Expand: Power and RX2 to their
+                // designer places, Collapse: RX2 next to or over Power) and the next pass shrank them again: Power and
+                // RX2 ended ~30 px narrower, their icons squeezed (user, 2026-12-02)
+                _forkGapPrevW.Clear();
+                _forkGapRefit.Clear();
+                if (!ForkGapsLegacy)
+                {
+                    foreach (KeyValuePair<Control, Rectangle> kv in new List<KeyValuePair<Control, Rectangle>>(_forkGapOrig))
+                    {
+                        Control c = kv.Key;
+                        if (c.IsDisposed) continue;
+                        _forkGapPrevW[c] = c.Width;
+                        Rectangle set;
+                        if (_forkGapSet.TryGetValue(c, out set) && c.Bounds == set)
+                            c.SetBounds(kv.Value.Left, c.Top, kv.Value.Width, c.Height);    // as the last pass left it: undone
+                        else
+                        {
+                            if (c.Width != kv.Value.Width) c.Width = kv.Value.Width;      // moved by the layout: its width back
+                            _forkGapOrig[c] = new Rectangle(c.Left, c.Top, kv.Value.Width, c.Height);
+                        }
+                    }
+                }
                 forkGapsIn(this, gap);
+                // a control back at its own width (no longer in a row): its own pictures again
+                foreach (KeyValuePair<Control, int> kv in _forkGapPrevW)
+                    if (!kv.Key.IsDisposed && kv.Key.Width != kv.Value && !_forkGapRefit.Contains(kv.Key))
+                    {
+                        if (_forkGapOrig.ContainsKey(kv.Key) && kv.Key.Width == _forkGapOrig[kv.Key].Width) Skin.ForkFit.Remove(kv.Key);
+                        Skin.ForkRefit(kv.Key);
+                    }
+                _forkGapSet.Clear();
+                foreach (KeyValuePair<Control, Rectangle> kv in _forkGapOrig)
+                    if (!kv.Key.IsDisposed) _forkGapSet[kv.Key] = kv.Key.Bounds;
             }
             catch (Exception ex) { HighDpi.Log("gaps: " + ex.Message); }
             finally { _forkGapping = false; }
@@ -47770,9 +47865,11 @@ namespace Thetis
                             int want = newLeft + (_forkGapOrig[l].Left - _forkGapOrig[c].Left);
                             if (l.Left != want) l.Left = want;
                         }
-                bool resized = c.Width != w[i];
-                if (c.Left != newLeft || resized) c.SetBounds(newLeft, c.Top, w[i], c.Height);
-                if (resized) { Skin.ForkFit.Add(c); Skin.ForkRefit(c); } // its pictures cut to the new width (Skin.cs)
+                int before;
+                if (!_forkGapPrevW.TryGetValue(c, out before)) before = c.Width;   // the width before this pass
+                bool resized = before != w[i];
+                if (c.Left != newLeft || c.Width != w[i]) c.SetBounds(newLeft, c.Top, w[i], c.Height);
+                if (resized) { Skin.ForkFit.Add(c); Skin.ForkRefit(c); _forkGapRefit.Add(c); } // its pictures cut to the new width (Skin.cs)
                 x = newLeft + w[i] + gap;
             }
             HighDpi.Log("gaps: " + string.Join(" | ", row.ConvertAll(c => c.Name + " " + c.Width)) + (shift > 0 ? ", moved " + shift + " px right" : ""));

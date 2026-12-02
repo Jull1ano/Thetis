@@ -2099,7 +2099,10 @@ namespace Thetis
             catch (Exception ex) { HighDpi.Log("refit " + c.Name + ": " + ex.Message); }
         }
 
-        // the picture to the control's height first (its proportions kept), then only its middle to the width
+        // the picture to the control's height first (its proportions kept); the ends (corners, side edges) pixel for pixel;
+        // the plain middle of the frame stretched or squeezed from one column beside the left end; the icon / label in
+        // the middle drawn over it at its own proportions, centred (only made smaller, evenly, when it does not fit) -
+        // before, the whole middle was squeezed with it: Power's circle an upright oval, "RX2" narrow (user, 2026-12-02)
         private static Image forkNineSlice(Image img, int w, int h)
         {
             System.Drawing.Bitmap scaled = null;
@@ -2131,8 +2134,27 @@ namespace Thetis
                     g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
                     g.DrawImage(src, new Rectangle(0, 0, e, h), 0, 0, e, h, GraphicsUnit.Pixel, ia);
                     g.DrawImage(src, new Rectangle(w - e, 0, e, h), sw - e, 0, e, h, GraphicsUnit.Pixel, ia);
-                    if (w - 2 * e > 0 && sw - 2 * e > 0)
-                        g.DrawImage(src, new Rectangle(e, 0, w - 2 * e, h), e, 0, sw - 2 * e, h, GraphicsUnit.Pixel, ia);
+                    int mw = w - 2 * e, smw = sw - 2 * e;
+                    if (mw > 0 && smw > 0)
+                    {
+                        // the frame's plain middle: one column (face, top and bottom edge) across
+                        g.DrawImage(src, new Rectangle(e, 0, mw, h), e, 0, 1, h, GraphicsUnit.Pixel, ia);
+                        // the content (inside the top and bottom edge) at its own proportions, centred
+                        int m = Math.Max(1, (int)Math.Round(h * 0.15));
+                        int ch = h - 2 * m;
+                        if (ch > 0)
+                        {
+                            double k = Math.Min(1.0, (double)mw / smw);
+                            int dw = Math.Max(1, (int)Math.Round(smw * k)), dh = Math.Max(1, (int)Math.Round(ch * k));
+                            int dx = e + (mw - dw) / 2, dy = (h - dh) / 2;
+                            if (k < 1.0)
+                            {
+                                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                            }
+                            g.DrawImage(src, new Rectangle(dx, dy, dw, dh), e, m, smw, ch, GraphicsUnit.Pixel, ia);
+                        }
+                    }
                 }
                 return dst;
             }
