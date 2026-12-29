@@ -96,7 +96,7 @@ namespace Thetis
         LAST,
     }
 
-    class Display
+    partial class Display // Jull1ano fork: partial (ForkSnap.cs)
     {
         #region Variable Declaration
 
@@ -5322,6 +5322,7 @@ namespace Thetis
 
                 data = current_display_data;
                 dataCopy = current_display_data_copy;
+                forkSnapTestFill(1, data, dataCopy, nDecimatedWidth, RX1Offset); // Jull1ano fork: SNAP tests (ForkSnap.cs)
             }
             else// rx == 2
             {
@@ -5371,6 +5372,7 @@ namespace Thetis
 
                 data = current_display_data_bottom;
                 dataCopy = current_display_data_bottom_copy;
+                forkSnapTestFill(2, data, dataCopy, nDecimatedWidth, RX2Offset); // Jull1ano fork: SNAP tests (ForkSnap.cs)
             }
 
             dBmSpectralPeakFall /= (float)m_nFps;
@@ -6015,6 +6017,7 @@ namespace Thetis
                     else if (_ema_dbc != -999) _ema_dbc = -999;
                 }
 
+                forkSnapPanadapter(rx, dataCopy, nDecimatedWidth, fOffset, W, H, nVerticalShift, grid_max, dbmToPixel, local_mox); // Jull1ano fork: SNAP marks and line (ForkSnap.cs)
                 _d2dRenderTarget.PopAxisAlignedClip();
             }
 
@@ -8008,6 +8011,7 @@ namespace Thetis
 
             if (console.PowerOn)
                 drawWaterfallTimeOverlay(nVerticalShift, W, H, rx);
+            forkSnapWaterfall(rx, nVerticalShift, W, H); // Jull1ano fork: the SNAP line goes on through the waterfall (ForkSnap.cs)
 
             //DebugText = $"previous low : {_RX1waterfallPreviousMinValue.ToString("F2")}\nlow : {low_threshold.ToString("F2")}\nhigh : {high_threshold.ToString("F2")}";
 
@@ -8676,6 +8680,7 @@ namespace Thetis
         //--------------------------
         private static void releaseFonts()
         {
+            forkSnapReleaseFonts(); // Jull1ano fork (ForkSnap.cs)
             if (fontDX2d_callout != null) Utilities.Dispose(ref fontDX2d_callout);
             if (fontDX2d_font9 != null) Utilities.Dispose(ref fontDX2d_font9);
             if (fontDX2d_font9b != null) Utilities.Dispose(ref fontDX2d_font9b);

@@ -764,6 +764,7 @@ namespace Thetis
             forkTieAtt(udRX1StepAttData, comboPreamp);    // Jull1ano fork: the S-ATT box exactly over the ATT drop-down
             forkTieAtt(udRX2StepAttData, comboRX2Preamp);
             forkLoadDisplayOptions(app_data_path); // and the two-colour fill
+            ForkSnap.Load(app_data_path); // and SNAP (ForkSnap.cs)
             HighDpi.StartFormWatcher(); // and the same for every other form when it opens
             ForkHover.Install(); // Jull1ano fork: 10 % white over the button under the mouse (HighDpi.cs)
 
@@ -45527,6 +45528,10 @@ namespace Thetis
                     };
                     tc.Start();
                 }
+                else if (parts[0] == "snaptest" || parts[0] == "snapshow")
+                {
+                    forkSnapTest(parts); // SNAP on a made-up band (ForkSnapTest.cs)
+                }
                 else if (parts[0] == "pbclick")
                 {
                     // pbclick: real press / move / release handlers inside the passband: a click (the VFO stays), 2 px of
@@ -51542,6 +51547,7 @@ namespace Thetis
                                     }
 
                                     freq = adjustForSnapClickTuning(2, freq);
+                                    freq = forkSnapClick(2, e.X, bShift, freq); // Jull1ano fork: SNAP (ForkSnap.cs)
                                 }
                                 else
                                 {
@@ -51578,6 +51584,7 @@ namespace Thetis
                                     }
 
                                     freq = adjustForSnapClickTuning(1, freq);
+                                    freq = forkSnapClick(1, e.X, bShift, freq); // Jull1ano fork: SNAP (ForkSnap.cs)
                                 }
 
                                 // MW0LGE block below handles dragging top frequency bars

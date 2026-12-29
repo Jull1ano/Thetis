@@ -323,6 +323,59 @@ widths: SSB and digital 3 kHz, AM / SAM 10 kHz, CW 500 Hz, DSB 5.4 kHz (FM not o
 As AltSDR rc61 (2026-11-20). That Setup page now scrolls: it was too short for "Receive (fork)", whose last
 options were cut off at the bottom.
 
+## SNAP: a click goes to the signal (Setup > Appearance > Snap, on by default)
+
+As ArtSDR / AltSDR (rc100 - rc103.8), 2026-12-29. A left click on the panadapter or the waterfall that tunes to the
+mouse (CTUN on, or click tune on) goes to the signal near the mouse instead of the exact pixel:
+
+- AM, SAM, DSB, FM, SPEC: the strongest signal within 8 px of the mouse that stands 10 dB or more over the noise
+  floor shown (the 20th percentile of the held levels); its extent is what stands 6 dB over the floor (each side at most
+  3 kHz or 0.75 x the filter width); the VFO goes to the extent's middle (a narrow one: its peak), on the tune step
+  (steps over 25 kHz: on 10 Hz).
+- USB, LSB: the voice the mouse is in (`ForkStationFinder`, a port of ArtSDR's `dsp/StationFinder`: the whole view
+  explained by stations, each a block of audio up to 2.7 kHz wide beside its carrier); the VFO goes to its carrier, on
+  the tune step from 500 Hz to 1 kHz, else on 500 Hz. A carrier or a tone alone is no station: a plain click.
+- CWL, CWU, DIGL, DIGU: the peak, on the tune step up to 100 Hz, else on 10 Hz (DIG: off the tone by the click tune
+  offset, as a stock click). DRM: no snap.
+- Shift + click: the signal's own centre (AM / SAM: the carrier), on 10 Hz. Alt + click: the exact spot, no snap.
+- No signal near the mouse: the stock click. Inside the passband a click still moves nothing.
+
+What is shown, all in the SNAP colour (default ArtSDR's green, 70 225 110):
+
+- a small triangle over each signal found (the strongest 40 in view) and over it the frequency a click there tunes,
+  in kHz ("7015", "14115.5"; 9 px at 100 %). The labels keep clear of each other (over the triangle, right or left of
+  it, one or two lines up) and of the frequency scale; where a signal reaches the top its label goes beside the
+  triangle, off the signal's own line.
+- with the mouse near a signal a 2 px line where a click will tune, through the panadapter and the waterfall, and by
+  choice beside it the frequency ("7.120.000") as a solid tag, or a box "CLICK 7.120.000 AM +46 dB", or nothing. The
+  mark under the line gives its label up to the tag. No line where a click would not tune to the mouse (CTUN and
+  click tune both off, the drag strip at the top, the passband, over a spot or a filter edge, while transmitting) or
+  while Alt or a mouse button is held.
+
+Options (Setup > Appearance > Snap; saved in `fork_snap.txt` in the settings folder): Snap, Mark the signals found,
+Show their frequencies, Show where a click will tune (the line only / the line and a CLICK box / the line and the
+frequency), Swap the frequency's text and background colours, Colour.
+
+How: `ForkSnap.cs`. Each receiver has a `ForkSnapEngine`, fed by `DrawPanadapterDX2D` with the columns it draws
+(`current_display_data_copy`, before the visual notches): each column's level held (falling 8 dB/s, moving with the
+view by whole columns), the noise floor and, in SSB, the stations. The display thread draws the marks and the line
+there (`forkSnapPanadapter`, `forkSnapWaterfall`); `pnlDisplay_MouseDown` asks `forkSnapClick` right after the stock
+`adjustForSnapClickTuning`. Frequencies are the ones the frequency scale shows (so in CW the VFO lands where the tone
+is heard at the pitch, as a stock click). A signal that goes off the air keeps its mark until its held level has
+fallen (some seconds for a strong one), as in ArtSDR. One difference from ArtSDR: the noise floor is the 20th
+percentile of the held levels, not of the frame's. With AVG off the noise's own held peaks stand 10 dB and more over
+the frame's 20th percentile, so noise was marked as signals (33 marks on a made-up band with one carrier; `snaptest`
+shows both). It needs the panadapter: with the display on Waterfall alone
+clicks are stock. SSB accuracy follows the zoom (the finder reads the display's columns; fine up to about 100 Hz a
+pixel). `class Display` is `partial` now. Small edits in `display.cs` (4 calls), `console.cs` (2 calls, the load, the
+test hook), `setup.cs` (1 call).
+
+Test hooks (radio off: a made-up band in place of the spectrum, `ForkSnapTest.cs`): `snaptest` - AM on and off the
+step, Shift, Alt, SNAP off, marks off, the tag / CLICK box, noise as with AVG off, CW, USB, LSB, a carrier alone,
+RX2; it ends
+"snaptest ALL PASS" - and `snapshow` / `snapshow:usb`, the band left up with the mouse on a signal, for a picture.
+Not tried on live signals yet (the radio was not connected on 2026-12-29).
+
 ## Keys
 
 M mutes / unmutes RX1 (as MUT), Shift+M RX2; it comes before the user-defined keys, so M no longer is Band Up
