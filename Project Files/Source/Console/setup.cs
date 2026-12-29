@@ -898,6 +898,7 @@ namespace Thetis
             if (HighDpi.Enabled) addHighDpiOptions();
             addForkTuningOptions(); // Jull1ano fork: band-aware tuning
             addForkFillOptions();   // Jull1ano fork: two-colour fill
+            addForkSnapTab();       // Jull1ano fork: Appearance > Snap (ForkSnap.cs)
             addForkAetherTab();     // Jull1ano fork: Setup > DSP > AetherRX (NR4, NNR, Final Output)
             if (HighDpi.Enabled) HighDpi.PrepareForm(this);
 
