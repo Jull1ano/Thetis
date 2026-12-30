@@ -1019,14 +1019,17 @@ namespace Thetis
             }
         }
 
+        // Jull1ano fork: the SNAP and MARKS buttons (ForkLook.cs) are in no skin: they take the pictures of CTUN beside them
+        private static string forkPictures(CheckBox c) { return c.Name == "chkForkSnap" || c.Name == "chkForkMarks" ? "chkFWCATU" : c.Name; }
+
         private static void SetupCheckBoxImages(CheckBox ctrl)
         {
             string skey = "";
             for (int i=0; i<8; i++)
             {
-                string spath = path + "\\" + ctrl.TopLevelControl.Name + "\\" + ctrl.Name + "-" + i.ToString() + pic_file_ext;
+                string spath = path + "\\" + ctrl.TopLevelControl.Name + "\\" + forkPictures(ctrl) + "-" + i.ToString() + pic_file_ext;
                 if (!skinFileExists(spath))
-                    spath = path + "\\" + "Console" + "\\" + ctrl.Name + "-" + i.ToString() + pic_file_ext;
+                    spath = path + "\\" + "Console" + "\\" + forkPictures(ctrl) + "-" + i.ToString() + pic_file_ext;
                 if (skinFileExists(spath))
                 {
                     Image img = loadImage(spath); // load to cache it
@@ -1050,11 +1053,11 @@ namespace Thetis
                 for (int i = 0; i < 8; i++)
                 {
                     string sstate = ((ImageState)i).ToString();
-                    string spath = path + "\\" + ctrl.TopLevelControl.Name + "\\" + ctrl.Name + "-" + i.ToString() + pic_file_ext;
+                    string spath = path + "\\" + ctrl.TopLevelControl.Name + "\\" + forkPictures(ctrl) + "-" + i.ToString() + pic_file_ext;
                     Image img = getImageFromFilePath(spath);
                     if (img == null)
                     {
-                        spath = path + "\\" + "Console" + "\\" + ctrl.Name + "-" + i.ToString() + pic_file_ext;
+                        spath = path + "\\" + "Console" + "\\" + forkPictures(ctrl) + "-" + i.ToString() + pic_file_ext;
                         img = getImageFromFilePath(spath);
                     }
                     if (img != null && !_shared_image_lists[skey].Images.ContainsKey(sstate))

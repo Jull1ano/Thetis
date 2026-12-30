@@ -10,6 +10,9 @@
       <Combo>                                every drop-down drawn flat: a rounded face, a 1 px edge, a small arrow
         <Back/> <Border/> <BorderHover/> <Text/> <Arrow/> <ListBack/> <ListSelect/> <ListSelectText/> <Radius/>
       </Combo>
+      <Colours>                              the spectrum and waterfall colours that go with the skin (ForkLook.cs): Setup
+        <clrbtnDataLine>220.220.220.255</clrbtnDataLine> ...      controls by name, values as in the database
+      </Colours>
     </ForkTheme>
 
     Colours as in the rest of the skin xml: a colour name or AARRGGBB in hex.
@@ -35,6 +38,9 @@ namespace Thetis
         public static int ComboRadius = 2;
         // sliders: the handle drawn as a vector circle (<Slider><Knob/><KnobHover/></Slider>); Empty: the skin's picture
         public static Color SliderKnob = Color.Empty, SliderKnobHover = Color.Empty;
+
+        // Setup's spectrum colours the skin brings along (<Colours>), only those of ForkSkinColours.Names; empty: none
+        public static readonly Dictionary<string, string> Colours = new Dictionary<string, string>();
 
         // after the skin's extras are applied to a window (the console lines up its band boxes)
         public static event Action<Control> Applied;
@@ -77,6 +83,7 @@ namespace Thetis
             ComboModern = false;
             SliderKnob = Color.Empty;
             SliderKnobHover = Color.Empty;
+            Colours.Clear();
             XmlNodeList l = doc == null ? null : doc.GetElementsByTagName("ForkTheme");
             if (l == null || l.Count == 0) { HighDpi.Log("fork theme: none"); return; }
             XmlNode t = l[0];
@@ -103,6 +110,10 @@ namespace Thetis
                 SliderKnob = parse(sl, "Knob", Color.FromArgb(200, 216, 232));
                 SliderKnobHover = parse(sl, "KnobHover", Color.White);
             }
+            XmlNode cs = t.SelectSingleNode("Colours");
+            if (cs != null)
+                foreach (XmlNode k in cs.ChildNodes)
+                    if (Array.IndexOf(ForkSkinColours.Names, k.Name) >= 0) Colours[k.Name] = k.InnerText.Trim();
             HighDpi.Log("fork theme: group border " + GroupBorder + ", box border " + BoxBorder + " r " + BoxRadius + ", combos " + (ComboModern ? "modern" : "Thetis"));
         }
 

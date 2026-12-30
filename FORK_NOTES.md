@@ -393,6 +393,41 @@ left (Skin.cs never hooked MouseLeave for them; no skin had mouse-over pictures 
 ATT drop-down share one place; at 200 % the box was a few pixels wider and its light edge showed; it now keeps the
 drop-down's left edge and width (`forkTieAtt`).
 
+## Skin "ThetisART" and the SDRuno look (2026-12-30)
+
+"AetherSDR Style" with the spectrum and waterfall of the user's ArtSDR in its SDRuno colours (black, deep blue, violet,
+magenta, orange, white). Choose it in Setup > Appearance > General > Skins. The console's buttons are the same.
+
+    python -I Skins/make-thetisart-skin.py "%APPDATA%\OpenHPSDR\Thetis-aether\Skins"
+
+copies AetherSDR Style (made first), draws the spectrum's background (`picDisplay.png`: dark blue-grey, darker downwards,
+the left and top edge fading to black) and adds `<ForkTheme><Colours>` to the xml.
+
+A skin's own colours (`ForkSkinColours`, `Setup.forkSkinColours` in `ForkLook.cs`):
+- `<Colours>` names Setup controls and their values as the database writes them. Only the 29 controls in
+  `ForkSkinColours.Names` are allowed (spectrum colours and alphas, the gradients, the SDRuno look, the three waterfall
+  palettes, the SNAP colour).
+- Choosing such a skin keeps what is in the controls and puts the skin's colours there; choosing a skin without
+  `<Colours>` puts back what was there before. All skins without `<Colours>` share one set, as in the original.
+- What the user changes while the skin is on is kept for that skin; "Skin's own colours" (RX Display) puts back the
+  colours it came with. Sets: `fork_skin_colours.txt` in the settings folder (skin, control, value; the shared set has an
+  empty name). The hidden box `txtForkLookSkin` says in the database which set is in the controls, so the two always go
+  together. Cancel restores the skin and its colours from the database (`forkAfterCancel`).
+
+The SDRuno look works with any skin (Setup > Appearance > RX Display > "SDRuno look (as ArtSDR)"):
+- "Spectrum fill": the fill under the trace takes the gradient by the level over the noise floor (20th percentile of the
+  drawn spectrum, smoothed, steps of 0.25 dB): the noise is deep blue on every band and at every dBm scale. ArtSDR itself
+  colours by height, but its automatic scale keeps the noise at about 10 % of the height; the mapping (noise at 10 %, 88 dB
+  for the whole gradient, Shift -13 %) gives the same colours. With it the VFO line is drawn over the fill too.
+- Palette "SDRuno" in the waterfall palettes (RX1, RX2, TX). With the waterfall AGC on the levels follow the noise floor of
+  each row (first colour 10 dB under it, Range 49 dB, Shift 15 %, the AGC offset counts), also with "use spectrum min / max"
+  ticked: the user's 94 dB spectrum scale would leave only blue. With the AGC off, and on TX, it goes from Low to High.
+- The TX spectrum's fill keeps its own colours.
+
+Test hooks: `looktest` (skin there and back, changes kept, reset, Cancel; ends with ThetisART saved), `skinset:<skin>`.
+A made-up band (`snapshow`) draws a waterfall too now. Checked with it: RX1, RX2, and a copy of the user's settings.
+CPU with the made-up band: 26 % of a core with AetherSDR Style, 30 % with ThetisART. Not seen on live signals yet.
+
 ## Band-aware tuning (Setup > Appearance > General > Receive (fork), on by default)
 
 As AltSDR: tuning by hand (spectrum click / drag, mouse wheel, keys, typing a frequency) into another band
@@ -504,6 +539,11 @@ Options (Setup > Appearance > Snap; saved in `fork_snap.txt` in the settings fol
 Show their frequencies, Show where a click will tune (the line only / the line and a CLICK box / the line and the
 frequency), Swap the frequency's text and background colours, Colour.
 
+Buttons (2026-12-30, `ForkLook.cs`): SNAP right of CTUN, Marks in the free row under CTUN; they switch the two options of
+Setup and follow them, a right click opens the Snap tab. They wear CTUN's pictures in every skin (`Skin.forkPictures`) and
+are plain CheckBoxes, so only `fork_snap.txt` keeps their state. Each works on its own: the marks show with SNAP off too
+(ArtSDR hides them then).
+
 How: `ForkSnap.cs`. Each receiver has a `ForkSnapEngine`, fed by `DrawPanadapterDX2D` with the columns it draws
 (`current_display_data_copy`, before the visual notches): each column's level held (falling 8 dB/s, moving with the
 view by whole columns), the noise floor and, in SSB, the stations. The display thread draws the marks and the line
@@ -519,9 +559,9 @@ pixel). `class Display` is `partial` now. Small edits in `display.cs` (4 calls),
 test hook), `setup.cs` (1 call).
 
 Test hooks (radio off: a made-up band in place of the spectrum, `ForkSnapTest.cs`): `snaptest` - AM on and off the
-step, Shift, Alt, SNAP off, marks off, the tag / CLICK box, noise as with AVG off, CW, USB, LSB, a carrier alone,
+step, Shift, Alt, the SNAP and Marks buttons, the tag / CLICK box, noise as with AVG off, CW, USB, LSB, a carrier alone,
 RX2; it ends
-"snaptest ALL PASS" - and `snapshow` / `snapshow:usb`, the band left up with the mouse on a signal, for a picture.
+"snaptest ALL PASS" - and `snapshow[:usb][:rx2]`, the band left up with the mouse on a signal, for a picture.
 Not tried on live signals yet (the radio was not connected on 2026-12-29).
 
 ## Keys

@@ -14,7 +14,8 @@ waterfall goes to the signal near the mouse instead of the exact pixel, and the 
 - A green triangle over each signal found (the strongest 40) with the frequency a click on it tunes (kHz); with the
   mouse near a signal a 2 px green line on it and, by choice, the frequency as a tag or a "CLICK <freq> <mode> +dB" box.
 
-Options: Setup > Appearance > Snap, saved in fork_snap.txt in the settings folder.
+The SNAP and MARKS buttons beside and under CTUN (ForkLook.cs) switch the two, each on its own; the other options:
+Setup > Appearance > Snap. Saved in fork_snap.txt in the settings folder.
 
 This program is free software; you can redistribute it and/or modify it under the terms of the GNU
 General Public License as published by the Free Software Foundation; either version 2 of the License,
@@ -51,6 +52,10 @@ namespace Thetis
         public static bool? TestShift, TestAlt;
         public static bool ShiftDown { get { return TestShift ?? Common.ShiftKeyDown; } }
         public static bool AltDown { get { return TestAlt ?? Common.AltlKeyDown; } }
+
+        // switched by a button or in Setup: the other one follows
+        public static event Action Changed;
+        public static void RaiseChanged() { Action h = Changed; if (h != null) h(); }
 
         private static string _file;
 
@@ -1088,7 +1093,7 @@ namespace Thetis
             ForkSnapEngine eng = _forkSnap[ri];
             _forkSnapCursor[ri].Valid = false;
             double start, width;
-            if (!ForkSnap.On || local_mox || n < 8 || W <= 0 || !forkSnapView(rx, out start, out width))
+            if ((!ForkSnap.On && !ForkSnap.Marks) || local_mox || n < 8 || W <= 0 || !forkSnapView(rx, out start, out width))
             {
                 eng.Reset();
                 if (_forkSnapDrawn[ri].Length != 0) _forkSnapDrawn[ri] = new ForkSnapEngine.Mark[0];
@@ -1122,7 +1127,7 @@ namespace Thetis
             float lineAbove = 0f;
             int cx = display_cursor_x, cy = display_cursor_y;
             bool mine = cx >= 0 && cx < W && cy >= 0 && (_rx2_enabled ? (cy > displayTargetHeight / 2) == (rx == 2) : rx == 1);
-            if (mine && ink != null && !ForkSnap.AltDown && Control.MouseButtons == MouseButtons.None && forkSnapClickTunes(rx, W, cx, cy))
+            if (ForkSnap.On && mine && ink != null && !ForkSnap.AltDown && Control.MouseButtons == MouseButtons.None && forkSnapClickTunes(rx, W, cx, cy))
                 lineOn = eng.SnapAt(start + (cx + 0.5) / W * width, r, m, exact, t, out lineTune, out lineAbove);
 
             // ---- the marks: the triangles first, then the labels, strongest signal first, each over its triangle, else
@@ -1338,13 +1343,14 @@ namespace Thetis
 
             Action enable = () =>
             {
-                chkMarks.Enabled = chkOn.Checked;
-                chkFreqs.Enabled = chkOn.Checked && chkMarks.Checked;
+                chkFreqs.Enabled = chkMarks.Checked;    // the marks show with SNAP off too
                 cmb.Enabled = chkOn.Checked;
                 chkInv.Enabled = chkOn.Checked && cmb.SelectedIndex == 2;
             };
+            bool loading = false;
             EventHandler apply = (s, e) =>
             {
+                if (loading) return;
                 ForkSnap.On = chkOn.Checked;
                 ForkSnap.Marks = chkMarks.Checked;
                 ForkSnap.MarkFreqs = chkFreqs.Checked;
@@ -1352,6 +1358,16 @@ namespace Thetis
                 ForkSnap.Inverted = chkInv.Checked;
                 ForkSnap.Colour = Color.FromArgb(ForkSnap.DefaultColour.A, clr.Color);
                 ForkSnap.Save();
+                enable();
+                ForkSnap.RaiseChanged();
+            };
+            ForkSnap.Changed += () =>   // the console's SNAP / MARKS buttons
+            {
+                if (IsDisposed || (chkOn.Checked == ForkSnap.On && chkMarks.Checked == ForkSnap.Marks)) return;
+                loading = true;
+                chkOn.Checked = ForkSnap.On;
+                chkMarks.Checked = ForkSnap.Marks;
+                loading = false;
                 enable();
             };
             chkOn.CheckedChanged += apply;

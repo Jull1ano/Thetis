@@ -675,6 +675,8 @@
     <Compile Include="SmoothPan.cs" />
     <Compile Include="ForkSnap.cs" />
     <Compile Include="ForkSnapTest.cs" />
+    <Compile Include="ForkLook.cs" />
+    <Compile Include="ForkLookTest.cs" />
     <Compile Include="HighDpi.cs" />
     <Compile Include="ForkTheme.cs" />
     <Compile Include="Program.cs" />

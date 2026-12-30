@@ -4,7 +4,7 @@ The test hooks of SNAP (ForkSnap.cs): a made-up band in place of the radio's spe
 the clicks can be checked and pictured with the radio off.
 
   THETIS_HIDPI_OPEN=snaptest            the checks: PASS / FAIL lines in the log, then "snaptest done"
-  THETIS_HIDPI_OPEN=snapshow[:usb]      the band left up with the mouse on a signal, for a picture
+  THETIS_HIDPI_OPEN=snapshow[:usb][:rx2]   the band left up with the mouse on a signal, for a picture
 
 This program is free software; you can redistribute it and/or modify it under the terms of the GNU
 General Public License as published by the Free Software Foundation; either version 2 of the License,
@@ -108,6 +108,10 @@ namespace Thetis
 
     public partial class Console
     {
+        // a click on the button, as Windows sends it
+        private void _chkForkSnap_Click() { InvokeOnClick(_chkForkSnap, EventArgs.Empty); }
+        private void _chkForkMarks_Click() { InvokeOnClick(_chkForkMarks, EventArgs.Empty); }
+
         private void forkSnapTest(string[] parts)
         {
             string tag = parts[0];
@@ -202,8 +206,10 @@ namespace Thetis
                 ForkSnap.Marks = true;
                 ForkSnap.MarkFreqs = true;
                 ForkSnap.Inverted = false;
+                ForkSnap.RaiseChanged();
                 if (!show) ForkSnap.Target = 2;
                 if (rx2_enabled) RX2Enabled = false;
+                if (show && Array.IndexOf(parts, "rx2") > 0) RX2Enabled = true;
                 if (_click_tune_display) ClickTuneDisplay = false;
                 RX1DSPMode = showUsb ? DSPMode.USB : DSPMode.AM;
                 VFOAFreq = showUsb ? 14.200 : 7.100;
@@ -316,20 +322,23 @@ namespace Thetis
                 });
                 plan.Add(() =>
                 {
-                    ForkSnap.On = false;
+                    _chkForkSnap_Click();
+                    report(!ForkSnap.On && !_chkForkSnap.Checked, "the SNAP button: off");
                     double at = a1 + HighDpi.Px(6) * hpp;
                     clickTo(1, "SNAP off: the exact spot", at, hzOfX(1, xOf(1, at)), Math.Max(10, 1.5 * hpp));
                     report(Math.Abs(vfoHz(1) - a1) > 2 * hpp, "RX1 SNAP off did not snap (VFO " + vfoHz(1).ToString("0", ci) + ", station " + a1.ToString("0", ci) + ")");
                 });
                 plan.Add(() =>
                 {
-                    report(Display.ForkSnapMarksDrawn(1).Length == 0, "RX1 SNAP off: no marks (" + Display.ForkSnapMarksDrawn(1).Length + ")");
-                    ForkSnap.On = true;
-                    setStep(5000);
+                    report(Display.ForkSnapMarksDrawn(1).Length == 3 && Display.ForkSnapTagText(1) == "", "RX1 SNAP off: the marks stay, no line (" + Display.ForkSnapMarksDrawn(1).Length + " marks, \"" + Display.ForkSnapTagText(1) + "\")");
+                    _chkForkMarks_Click();
                 });
                 plan.Add(() =>
                 {
-                    ForkSnap.Marks = false;
+                    report(!ForkSnap.Marks && !_chkForkMarks.Checked && !_chkForkSnap.Checked && Display.ForkSnapMarksDrawn(1).Length == 0, "both buttons off: no marks (" + Display.ForkSnapMarksDrawn(1).Length + ")");
+                    _chkForkSnap_Click();
+                    report(ForkSnap.On && _chkForkSnap.Checked, "the SNAP button: on");
+                    setStep(5000);
                 });
                 plan.Add(() =>
                 {
@@ -496,6 +505,12 @@ namespace Thetis
                     ForkSnap.MarkFreqs = wasFreqs;
                     ForkSnap.Target = wasTarget;
                     ForkSnap.Inverted = wasInverted;
+                    typeof(Control).GetMethod("OnMouseDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(
+                        _chkForkMarks, new object[] { new MouseEventArgs(MouseButtons.Right, 1, 5, 5, 0) });
+                    report(SetupForm.Visible && SetupForm.ForkSnapTabShown, "a right click on Marks opens Setup > Appearance > Snap");
+                    SetupForm.Hide();
+                    ForkSnap.Save();    // the buttons saved the test's own values on the way
+                    ForkSnap.RaiseChanged();
                     HighDpi.Log(tag + " " + (fails == 0 ? "ALL PASS" : fails + " FAILED"));
                 });
             }

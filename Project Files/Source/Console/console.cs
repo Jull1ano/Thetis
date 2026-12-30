@@ -760,6 +760,7 @@ namespace Thetis
             HighDpi.EnsureReadable(txtVFOABand); // Jull1ano fork: band text at least 4.5:1 on its background
             HighDpi.EnsureReadable(txtVFOBBand);
             forkCreateNrButtons();             // Jull1ano fork: NR2..NR4 buttons above NR / ANF
+            forkCreateSnapButtons();           // Jull1ano fork: SNAP and MARKS beside and under CTUN (ForkLook.cs)
             forkTieAtt(udRX1StepAttData, comboPreamp);    // Jull1ano fork: the S-ATT box exactly over the ATT drop-down
             forkTieAtt(udRX2StepAttData, comboRX2Preamp);
             forkCreatePause();                 // Jull1ano fork: pause (P) above Power
@@ -774,6 +775,7 @@ namespace Thetis
             panelMode.LocationChanged += (s, e) => { if (!_forkMovingMode) _forkModeBaseTop = panelMode.Top; }; // the layout's place
             forkLoadDisplayOptions(app_data_path); // and the two-colour fill
             ForkSnap.Load(app_data_path); // and SNAP (ForkSnap.cs)
+            forkSyncSnapButtons();
             HighDpi.StartFormWatcher(); // and the same for every other form when it opens
             ForkHover.Install(); // Jull1ano fork: 10 % white over the button under the mouse (HighDpi.cs)
 
@@ -45737,6 +45739,8 @@ namespace Thetis
                 {
                     forkSnapTest(parts); // SNAP on a made-up band (ForkSnapTest.cs)
                 }
+                else if (parts[0] == "looktest") SetupForm.ForkLookTest(); // the skins' own colours (ForkLookTest.cs)
+                else if (parts[0] == "skinset" && parts.Length > 1) SetupForm.ForkSkinSet(parts[1]);
                 else if (parts[0] == "pbclick")
                 {
                     // pbclick: real press / move / release handlers inside the passband: a click (the VFO stays), 2 px of
@@ -46861,6 +46865,7 @@ namespace Thetis
                 b.Size = chkNR.Size;
                 Skin.SkinLike(chkNR, b);
             }
+            forkReskinSnapButtons();
             forkLayoutNrButtons();
         }
 
@@ -47742,6 +47747,7 @@ namespace Thetis
                     }
                 }
                 forkGapsIn(this, gap);
+                forkFitMarksButton();
                 // a control back at its own width (no longer in a row): its own pictures again
                 foreach (KeyValuePair<Control, int> kv in _forkGapPrevW)
                     if (!kv.Key.IsDisposed && kv.Key.Width != kv.Value && !_forkGapRefit.Contains(kv.Key))

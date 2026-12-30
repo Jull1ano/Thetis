@@ -76,6 +76,7 @@ namespace Thetis
         LinAuto,
         off,
         Custom,
+        SDRuno, // Jull1ano fork: ArtSDR's SDRuno gradient (ForkLook.cs)
     }
 
     public enum MultiMeterDisplayMode

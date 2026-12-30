@@ -898,6 +898,7 @@ namespace Thetis
             if (HighDpi.Enabled) addHighDpiOptions();
             addForkTuningOptions(); // Jull1ano fork: band-aware tuning
             addForkFillOptions();   // Jull1ano fork: two-colour fill
+            addForkSdrunoOptions(); // Jull1ano fork: the SDRuno look, a skin's own colours (ForkLook.cs)
             addForkSnapTab();       // Jull1ano fork: Appearance > Snap (ForkSnap.cs)
             addForkAetherTab();     // Jull1ano fork: Setup > DSP > AetherRX (NR4, NNR, Final Output)
             if (HighDpi.Enabled) HighDpi.PrepareForm(this);
@@ -12262,6 +12263,7 @@ namespace Thetis
         private void PreRestoreOptions()
         {
             getOptions(m_lstUpdatedControlsClone);
+            if (m_lstUpdatedControlsClone.Contains("comboAppSkin")) BeginInvoke(new Action(forkAfterCancel)); // Jull1ano fork (ForkLook.cs)
 
             setButtonState(false, false);
         }
@@ -12776,6 +12778,11 @@ namespace Thetis
                 console.RX1ColourScheme = ColorScheme.Custom;
                 clrbtnWaterfallLow.Visible = false;
             }
+            else if (comboColorPalette.Text == "SDRuno") // Jull1ano fork (ForkLook.cs)
+            {
+                console.RX1ColourScheme = ColorScheme.SDRuno;
+                clrbtnWaterfallLow.Visible = false;
+            }
         }
         private void showHideWaterfallControls(int rx, bool show)
         {
@@ -12841,6 +12848,11 @@ namespace Thetis
             else if (comboRX2ColorPalette.Text == "Custom")
             {
                 console.RX2ColourScheme = ColorScheme.Custom;
+                clrbtnRX2WaterfallLow.Visible = false;
+            }
+            else if (comboRX2ColorPalette.Text == "SDRuno") // Jull1ano fork (ForkLook.cs)
+            {
+                console.RX2ColourScheme = ColorScheme.SDRuno;
                 clrbtnRX2WaterfallLow.Visible = false;
             }
         }
@@ -13379,6 +13391,7 @@ namespace Thetis
                 Skin.Restore(comboAppSkin.Text, _skinPath, console);
                 console.UpdateAndromedaSkins();
                 console.ForkReskin(); // Jull1ano fork: the NR2..NR4 buttons take the NR button's images
+                forkSkinColours(comboAppSkin.Text); // Jull1ano fork: the spectrum colours a skin brings along (ForkLook.cs)
             }
 
             console.CurrentSkin = comboAppSkin.Text;
@@ -34631,6 +34644,11 @@ namespace Thetis
             else if (comboColorPalette_tx.Text == "Custom")
             {
                 console.TXColourScheme = ColorScheme.Custom;
+                clrbtnWaterfallLow_tx.Visible = false;
+            }
+            else if (comboColorPalette_tx.Text == "SDRuno") // Jull1ano fork (ForkLook.cs)
+            {
+                console.TXColourScheme = ColorScheme.SDRuno;
                 clrbtnWaterfallLow_tx.Visible = false;
             }
         }

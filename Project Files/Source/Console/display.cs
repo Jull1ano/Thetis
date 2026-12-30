@@ -310,21 +310,23 @@ namespace Thetis
             }
         }
 
-        private static void forkGradient(int rx, int top, int bottom, ref SharpDX.Direct2D1.Brush fillBrush, ref SharpDX.Direct2D1.Brush lineBrush)
+        private static void forkGradient(int rx, int top, int bottom, float[] data, int n, float offset, int grid_max, int grid_min, ref SharpDX.Direct2D1.Brush fillBrush, ref SharpDX.Direct2D1.Brush lineBrush)
         {
-            if ((!_forkFillGradient && !_forkLineGradient) || _d2dRenderTarget == null) return;
+            bool sdruno = ForkSdruno.Fill;  // ArtSDR's SDRuno colours (ForkLook.cs): instead of the two-colour fill
+            if ((!_forkFillGradient && !_forkLineGradient && !sdruno) || _d2dRenderTarget == null) return;
             int i = rx == 2 ? 1 : 0;
             int fa = data_fill_color.A, la = data_line_color.A;
+            float noise = sdruno ? forkSdrunoNoise(i, data, n, offset, grid_max, grid_min) : 0f;    // the noise floor's height, 0 .. 1
             string key = top + "|" + bottom + "|" + _forkFillTop.ToArgb() + "|" + _forkFillBottom.ToArgb() + "|" +
-                _forkLineTop.ToArgb() + "|" + _forkLineBottom.ToArgb() + "|" + fa + "|" + la;
+                _forkLineTop.ToArgb() + "|" + _forkLineBottom.ToArgb() + "|" + fa + "|" + la + "|" + forkSdrunoKey(fa, noise, grid_max - grid_min);
             if (_forkGradKey[i] != key || _forkFillBrush[i] == null || _forkLineBrush[i] == null)
             {
                 forkDisposeGradient(i);
-                _forkFillBrush[i] = forkVertical(top, bottom, Color.FromArgb(fa, _forkFillTop), Color.FromArgb(fa, _forkFillBottom));
+                _forkFillBrush[i] = sdruno ? forkSdrunoFill(top, bottom, fa, noise, grid_max - grid_min) : forkVertical(top, bottom, Color.FromArgb(fa, _forkFillTop), Color.FromArgb(fa, _forkFillBottom));
                 _forkLineBrush[i] = forkVertical(top, bottom, Color.FromArgb(la, _forkLineTop), Color.FromArgb(la, _forkLineBottom));
                 _forkGradKey[i] = key;
             }
-            if (_forkFillGradient) fillBrush = _forkFillBrush[i];
+            if (_forkFillGradient || sdruno) fillBrush = _forkFillBrush[i];
             if (_forkLineGradient) lineBrush = _forkLineBrush[i];
         }
 
@@ -5432,7 +5434,7 @@ namespace Thetis
                 }
                 fillPeaksBrush = m_bDX2_dataPeaks_fill_fpen_brush;
                 line_width = _display_line_width; // Jull1ano fork: the trace width is in device pixels (as NereusSDR): 1 px is crisp at 4K
-                if (!m_bUseLinearGradient) forkGradient(rx, nVerticalShift, nVerticalShift + H, ref fillBrush, ref lineBrush); // Jull1ano fork
+                if (!m_bUseLinearGradient) forkGradient(rx, nVerticalShift, nVerticalShift + H, data, nDecimatedWidth, fOffset, grid_max, grid_min, ref fillBrush, ref lineBrush); // Jull1ano fork
             }
 
             float dbmToPixel = H / (float)yRange;
@@ -6019,6 +6021,7 @@ namespace Thetis
                     else if (_ema_dbc != -999) _ema_dbc = -999;
                 }
 
+                if (!local_mox && show_zero_line) forkSdrunoZeroLine(centre_x, data, nDecimatedWidth, fOffset, W, H, nVerticalShift, grid_max, dbmToPixel); // Jull1ano fork: the VFO line over the SDRuno fill (ForkLook.cs)
                 forkSnapPanadapter(rx, dataCopy, nDecimatedWidth, fOffset, W, H, nVerticalShift, grid_max, dbmToPixel, local_mox); // Jull1ano fork: SNAP marks and line (ForkSnap.cs)
                 _d2dRenderTarget.PopAxisAlignedClip();
             }
@@ -6785,7 +6788,7 @@ namespace Thetis
                 }                                
             }
 
-            if (console.PowerOn)
+            if (console.PowerOn || ForkSnapTest != null) // Jull1ano fork: a test band draws a waterfall too
             {
                 if (rx == 1 && waterfall_data_ready)
                 {
@@ -6896,6 +6899,7 @@ namespace Thetis
                         fOffset = RX1Offset;
                     else
                         fOffset = RX2Offset;
+                    forkSnapTestFill(rx, data, dataCopy, nDecimatedWidth, fOffset); // Jull1ano fork: SNAP tests (ForkSnap.cs)
 
                     float averageSum = 0;
                     int averageCount = 0;
@@ -7054,6 +7058,10 @@ namespace Thetis
                                     row[(i * m_nDecimation) * pixel_size + 3] = nbBitmapAlpaha;
                                 }
                             }
+                            break;
+
+                        case (ColorScheme.SDRuno): // Jull1ano fork: ArtSDR's SDRuno gradient (ForkLook.cs)
+                            waterfall_minimum = Math.Min(waterfall_minimum, forkSdrunoRow(rx, local_mox, waterfall_data, dataCopy, fOffset, nDecimatedWidth, row, pixel_size, nbBitmapAlpaha, low_threshold, high_threshold));
                             break;
 
                         case (ColorScheme.original):
