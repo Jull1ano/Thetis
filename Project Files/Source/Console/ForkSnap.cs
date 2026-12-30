@@ -5,13 +5,15 @@ waterfall goes to the signal near the mouse instead of the exact pixel, and the 
 
 - USB / LSB: the station the point lies in (a voice's whole block), tuned to its carrier beside the voice: on the
   tune step from 500 Hz to 1 kHz, else on 500 Hz. A carrier or a spur alone is no station: a click there is a plain click.
+  The stations are found on the FFT's own bins, as in ArtSDR, not on the display's columns (ForkSnapFine).
 - AM / SAM / DSB / FM / SPEC: the strongest signal within 8 px of the mouse, 10 dB or more over the noise floor shown;
   its extent is what stands 6 dB over the floor; the VFO goes to the extent's middle (a narrow one: its peak), on the
   tune step (steps over 25 kHz: on 10 Hz).
 - CW and DIGL / DIGU: the peak, on the tune step up to 100 Hz, else on 10 Hz (DIG: the VFO off the tone by the click
   tune offset, as a stock click).
 - Shift + click: the signal's own centre (AM / SAM: the carrier), off the step, to 10 Hz (1 Hz with FFT bins under
-  10 Hz); it works with SNAP off too, and inside the passband and on a filter edge (a drag from there is the stock one).
+  10 Hz); USB / LSB: the carrier as the voice's pitch tells it, to 10 Hz (ForkSnapVoice.cs; until it is sure: on the
+  grid). It works with SNAP off too, and inside the passband and on a filter edge (a drag from there is the stock one).
   While Shift is held the line and the marks show that place. Alt + click: the exact spot, no snap.
 - A green triangle over each signal found (the strongest 40) with the frequency a click on it tunes (kHz); with the
   mouse near a signal a 2 px green line on it and, by choice, the frequency as a tag or a "CLICK <freq> <mode> +dB" box.
@@ -39,10 +41,10 @@ namespace Thetis
         public static volatile bool Marks = true;       // a triangle over each signal found
         public static volatile bool MarkFreqs = true;   // its frequency (kHz) over the triangle
         public static volatile int Target = 2;          // by the line on a snapped signal: 0 nothing, 1 the CLICK box, 2 the frequency tag
-        public static volatile bool Inverted = false;   // the tag's text and background colours swapped
+        public static volatile bool Inverted = false;   // the frequency on a plate in the SNAP colour
 
         public static readonly Color DefaultColour = Color.FromArgb(235, 70, 225, 110);    // ArtSDR's SNAP colour
-        public static readonly Color TagBack = Color.FromArgb(255, 8, 27, 13);             // behind the frequency tag
+        public static readonly Color TagText = Color.FromArgb(255, 8, 27, 13);             // the frequency on a plate
         private static volatile int _colour = DefaultColour.ToArgb();
         public static Color Colour
         {
@@ -57,6 +59,18 @@ namespace Thetis
         public static bool? TestShift, TestAlt;
         public static bool ShiftDown { get { return TestShift ?? keyDown(0x10); } }
         public static bool AltDown { get { return TestAlt ?? keyDown(0x12); } }
+        // no mouse button held. In a test the real ones are somebody's at work elsewhere: counted, not heeded
+        public static int TestButtons;
+        public static bool ButtonsUp
+        {
+            get
+            {
+                bool up = Control.MouseButtons == MouseButtons.None;
+                if (TestShift == null) return up;
+                if (!up) TestButtons++;
+                return true;
+            }
+        }
         public static bool ShiftShown { get { return TestShift ?? (keyDown(0x10) && inFront()); } }
         public static bool AltShown { get { return TestAlt ?? (keyDown(0x12) && inFront()); } }
 
@@ -164,6 +178,9 @@ namespace Thetis
     // 100 Hz each at a usual zoom, a kHz and more at the full span), as in ArtSDR. The bins are fetched only while they
     // are wanted, on a thread of their own (each fetch waits for the next FFT), and averaged over about 0.2 s, so that
     // noise does not move the peak from one FFT to the next.
+    // In USB / LSB the same thread takes an FFT four times a second (more often a short one) for the station finder, and
+    // keeps the last seconds of the band for the voices' pitch. The columns the finder was given before are the mean of
+    // some 50 Hz to a few hundred each: on recordings of 40 m and 20 m it found half as many stations on them.
     public static class ForkSnapFine
     {
         // tests: the bins of a made-up band (power, lowest frequency first, zeroHz at the middle one)
@@ -182,6 +199,12 @@ namespace Thetis
             // the analyzer writes here. Never freed, and always the largest size: after a timeout it may still write once
             public IntPtr Raw = IntPtr.Zero;
             public double WantUntil = -1.0;
+            // USB / LSB
+            public double VoicesUntil = -1.0, LoHz, HiHz;   // wanted till then, for this part of the band
+            public double NextT = -1.0;
+            public double SeenZeroHz = double.NaN, SeenT;   // the receiver is on it since then
+            public float[] Levels = new float[0];
+            public readonly ForkSnapVoices Voices = new ForkSnapVoices();
         }
         private static readonly Bins[] _bins = { new Bins(), new Bins() };
         private static readonly System.Threading.AutoResetEvent _wake = new System.Threading.AutoResetEvent(false);
@@ -194,6 +217,37 @@ namespace Thetis
         {
             Bins b = _bins[rx == 2 ? 1 : 0];
             lock (b.Sync) b.WantUntil = Display.ForkSnapNowSec + WantSec;
+            start();
+        }
+
+        // USB / LSB: receiver rx shows loHz .. hiHz; its stations are of use for the next half second
+        public static void WantVoices(int rx, double loHz, double hiHz)
+        {
+            Bins b = _bins[rx == 2 ? 1 : 0];
+            lock (b.Sync)
+            {
+                b.VoicesUntil = Display.ForkSnapNowSec + WantSec;
+                b.LoHz = loHz;
+                b.HiHz = hiHz;
+            }
+            start();
+        }
+
+        // the mouse is on the station the finder has at carrierHz, its voice beginning at edgeHz: its pitch is of use
+        public static void AskVoice(int rx, double carrierHz, double edgeHz, bool usb)
+        {
+            if (rx == 1 || rx == 2) _bins[rx - 1].Voices.Ask(carrierHz, edgeHz, usb, Display.ForkSnapNowSec);
+        }
+
+        // the carrier of that station as its pitch tells it; false: not sure
+        public static bool VoiceCarrier(int rx, double carrierHz, bool usb, out double hz)
+        {
+            hz = carrierHz;
+            return (rx == 1 || rx == 2) && _bins[rx - 1].Voices.Carrier(carrierHz, usb, Display.ForkSnapNowSec, out hz);
+        }
+
+        private static void start()
+        {
             lock (_startSync)
             {
                 if (_thread == null)
@@ -207,7 +261,15 @@ namespace Thetis
             _wake.Set();
         }
 
-        // a click: wait up to ms for the first bins, if none are here yet and some can come
+        // a click: wait up to ms for the first bins, if none are here yet and some can come; USB / LSB: for the pitch of the
+        // station at carrierHz, if it was not looked at yet
+        public static void WaitVoice(int rx, double carrierHz, bool usb, int ms)
+        {
+            Bins b = _bins[rx == 2 ? 1 : 0];
+            if (Test != null || (!Display.console.PowerOn && !_testRun)) return;
+            double end = Display.ForkSnapNowSec + ms * 0.001;
+            while (Display.ForkSnapNowSec < end && !b.Voices.Looked(carrierHz, usb, Display.ForkSnapNowSec)) System.Threading.Thread.Sleep(5);
+        }
         public static void WaitFresh(int rx, int ms)
         {
             Want(rx);
@@ -236,9 +298,26 @@ namespace Thetis
                 for (int rx = 1; rx <= 2; rx++)
                 {
                     Bins b = _bins[rx - 1];
-                    lock (b.Sync) if (Display.ForkSnapNowSec > b.WantUntil) continue;
+                    bool bins, voices;
+                    double now = Display.ForkSnapNowSec;
+                    lock (b.Sync)
+                    {
+                        bins = now <= b.WantUntil;
+                        voices = now <= b.VoicesUntil && Test == null;  // (a test's made-up bins have no sound in them)
+                    }
+                    if (!bins && !voices) continue;
                     any = true;
-                    try { fetch(rx, b); }
+                    bool due = voices && (now >= b.NextT || b.NextT > now + 1.0);
+                    try
+                    {
+                        if (bins || due) fetch(rx, b, bins, due);
+                        if (voices)
+                        {
+                            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            b.Voices.Work(Display.ForkSnapNowSec);
+                            BusySec += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) / (double)System.Diagnostics.Stopwatch.Frequency;
+                        }
+                    }
                     catch (Exception ex)
                     {
                         if (!_logged) { _logged = true; HighDpi.Log("snap bins: " + ex.Message); }
@@ -249,7 +328,7 @@ namespace Thetis
             }
         }
 
-        private static unsafe void fetch(int rx, Bins b)
+        private static unsafe void fetch(int rx, Bins b, bool bins, bool voices)
         {
             Console c = Display.console;
             double zero, zero1, binHz;
@@ -276,6 +355,8 @@ namespace Thetis
                 try { SpecHPSDRDLL.SnapSpectrumTimeout(rx - 1, 0, 0, raw, 250, ref got); }
                 finally { c._spectrum_mutex.ReleaseMutex(); }
                 if (got == 0) return;
+                if (voices) takeVoices(rx, b, raw, n, binHz, zero);
+                if (!bins) return;
                 if (b.Next.Length != n) b.Next = new double[n];
                 p = b.Next;
                 for (int i = 0; i < n; i++) p[i] = raw[2 * i] * raw[2 * i] + raw[2 * i + 1] * raw[2 * i + 1];
@@ -303,7 +384,58 @@ namespace Thetis
             }
         }
 
+        // USB / LSB: one FFT (n bins of re, im; the middle one on zeroHz) for the station finder and for the voices' pitch
+        private static unsafe void takeVoices(int rx, Bins b, double* raw, int n, double binHz, double zeroHz)
+        {
+            double now = Display.ForkSnapNowSec, length = 1.0 / binHz, zero1;
+            b.NextT = now + Math.Max(0.1, Math.Min(0.25, 0.36 * length));   // the FFTs' middle parts, one after the other
+            if (!Display.ForkSnapZeroHz(rx, out zero1) || Math.Abs(zero1 - zeroHz) > 0.5) return;
+            if (!(Math.Abs(b.SeenZeroHz - zeroHz) <= 0.5))
+            {
+                b.SeenZeroHz = zeroHz;
+                b.SeenT = now;
+            }
+            if (now - b.SeenT < 0.6 * length) return;   // the receiver moved while this FFT's sound came in
+            double lo, hi;
+            lock (b.Sync)
+            {
+                lo = b.LoHz;
+                hi = b.HiHz;
+            }
+            int mid = n / 2;
+            // the pieces for the pitch: the view and a voice's width each side
+            int i0 = Math.Max(0, (int)Math.Floor((lo - 5000.0 - zeroHz) / binHz) + mid), i1 = Math.Min(n - 1, (int)Math.Ceiling((hi + 5000.0 - zeroHz) / binHz) + mid);
+            if (binHz <= ForkVoicePitch.MostBinHz && i1 - i0 >= 16)
+            {
+                float[] re, im;
+                b.Voices.Room(i1 - i0 + 1, out re, out im);
+                for (int i = i0; i <= i1; i++)
+                {
+                    re[i - i0] = (float)(raw[2 * i] * 1e6);     // any scale will do; this keeps the noise's squares off a float's end
+                    im[i - i0] = (float)(raw[2 * i + 1] * 1e6);
+                }
+                b.Voices.Keep(i1 - i0 + 1, zeroHz + (i0 - mid) * binHz, binHz, now);
+            }
+            // the finder: the mean power of as many bins as fit into 50 Hz; more of the band than is shown, for its noise floor
+            int g = 1;
+            while (2 * g * binHz <= 50.0) g *= 2;
+            double edge = 0.48 * n * binHz;     // the band's last few percent lie on the receiver's own filter
+            double from = Math.Max(lo - 15000.0, zeroHz - edge), to = Math.Min(hi + 15000.0, zeroHz + edge);
+            int g0 = Math.Max(0, (int)Math.Floor(((from - zeroHz) / binHz + mid) / g)), g1 = Math.Min(n / g - 1, (int)Math.Ceiling(((to - zeroHz) / binHz + mid) / g));
+            int c = g1 - g0 + 1;
+            if (c < 40) return;
+            if (b.Levels.Length < c) b.Levels = new float[c];
+            for (int k = 0; k < c; k++)
+            {
+                double p = 0.0;
+                for (int i = (g0 + k) * g; i < (g0 + k + 1) * g; i++) p += raw[2 * i] * raw[2 * i] + raw[2 * i + 1] * raw[2 * i + 1];
+                b.Levels[k] = (float)db(p / g);
+            }
+            Display.ForkSnapFeed(rx, b.Levels, c, zeroHz + (g0 * g - mid + 0.5 * (g - 1)) * binHz, g * binHz, 2.0 * binHz, from, to, now);
+        }
+
         // tests: fetch with the radio off too (the test feeds the analyzer itself)
+        public static double BusySec;       // spent on the voices' pitch
         private static volatile bool _testRun;
         public static void TestRun(bool on) { _testRun = on; }
 
@@ -368,6 +500,9 @@ namespace Thetis
         private float _noise;
         private bool _noiseValid, _have;
         private readonly ForkStationFinder _stations = new ForkStationFinder();
+        private bool _ssb;
+        private double _grid = 500.0, _fedT = -1.0;     // the carriers' grid; when the finder was last given the FFT's bins
+        private const double FedSec = 1.0;              // without them for this long (the radio off): the columns
 
         public void Reset()
         {
@@ -377,8 +512,19 @@ namespace Thetis
                 _have = false;
                 _noiseValid = false;
                 _n = 0;
-                _t = _noiseT = -1.0;
+                _t = _noiseT = _fedT = -1.0;
                 _stations.Reset();
+            }
+        }
+
+        // USB / LSB: one spectrum for the station finder from the FFT's bins (ForkStationFinder.Add)
+        public void Feed(float[] db, int n, double firstHz, double stepHz, double resolutionHz, double loHz, double hiHz, double tSec)
+        {
+            lock (_sync)
+            {
+                if (!_have || !_ssb) return;
+                _stations.Add(db, 0, n, firstHz, stepHz, resolutionHz, loHz, hiHz, tSec);
+                _fedT = tSec;
             }
         }
 
@@ -459,24 +605,27 @@ namespace Thetis
                     }
                 }
 
-                // USB / LSB: the stations, from the columns with data
+                // USB / LSB: the stations, from the FFT's bins (Feed); while there are none, from the columns with data
+                _ssb = m.Ssb;
                 if (m.Ssb)
                 {
                     int c0 = 0, c1 = n - 1;
                     while (c0 < n && _cols[c0] <= NONE) c0++;
                     while (c1 > c0 && _cols[c1] <= NONE) c1--;
-                    if (c1 - c0 >= 8)
+                    if (c1 - c0 >= 8 && !(_fedT >= 0.0 && Math.Abs(tSec - _fedT) < FedSec))
                     {
                         _stations.Add(_cols, c0, c1 - c0 + 1, startHz + (c0 + 0.5) * hzPerCol, hzPerCol, hzPerCol,
                             startHz + c0 * hzPerCol, startHz + (c1 + 1) * hzPerCol, tSec);
                     }
                     double grid = 500.0;    // carriers sit on the step from 500 Hz to 1 kHz, else on 500 Hz
                     if (m.StepHz >= 500.0 && m.StepHz <= 1000.0) grid = m.StepHz;
+                    _grid = grid;
                     _stations.Update(m.Usb, grid, 0.0, tSec);
                 }
                 else
                 {
                     _stations.Reset();
+                    _fedT = -1.0;
                 }
             }
         }
@@ -512,6 +661,21 @@ namespace Thetis
             return top - _noise;
         }
 
+        // Where a station's carrier is: the finder's, on the grid. Shift: what the voice's pitch says, once that is sure, to
+        // 10 Hz (on 500 Hz when within 20 Hz of it, as most stations mean to be). A pitch that puts it into another cell of
+        // the grid counts without Shift too: the finder took the voice's edge wrong.
+        private double carrierOf(ForkStationFinder.Station st, ForkSnapMode m, bool exact)
+        {
+            double hz;
+            if (!ForkSnapFine.VoiceCarrier(m.Rx, st.CarrierHz, m.Usb, out hz)) return st.CarrierHz;
+            if (exact)
+            {
+                double near = onStep(hz, 500.0);
+                return Math.Abs(hz - near) <= 20.0 ? near : onStep(hz, 10.0);
+            }
+            return Math.Abs(hz - st.CarrierHz) > 0.5 * _grid + 10.0 ? onStep(hz, _grid) : st.CarrierHz;
+        }
+
         // The signal near hz (within radiusCols columns): the VFO frequency a click there tunes, and how far the signal
         // stands over the noise floor. false: no signal there (a plain click).
         public bool SnapAt(double hz, int radiusCols, ForkSnapMode m, bool exact, double tSec, out double tuneHz, out float aboveDb)
@@ -533,7 +697,8 @@ namespace Thetis
                     ForkStationFinder.Station st;
                     if (!_stations.At(hz, radiusCols * hpp, out st)) return false;
                     aboveDb = stationAbove(st);
-                    tuneHz = st.CarrierHz + m.VfoOffsetHz;
+                    ForkSnapFine.AskVoice(m.Rx, st.CarrierHz, st.NearHz, m.Usb);
+                    tuneHz = carrierOf(st, m, exact) + m.VfoOffsetHz;
                     return true;
                 }
 
@@ -610,8 +775,9 @@ namespace Thetis
                 {
                     foreach (ForkStationFinder.Station st in _stations.Shown)
                     {
-                        if (st.CarrierHz >= _start && st.CarrierHz < _start + n * _hpp)
-                            marks.Add(new Mark { PosHz = st.CarrierHz, TuneHz = st.CarrierHz + m.VfoOffsetHz, AboveDb = stationAbove(st) });
+                        double c = carrierOf(st, m, exact);
+                        if (c >= _start && c < _start + n * _hpp)
+                            marks.Add(new Mark { PosHz = c, TuneHz = c + m.VfoOffsetHz, AboveDb = stationAbove(st) });
                     }
                     marks.Sort((a, b) => b.AboveDb.CompareTo(a.AboveDb));
                     if (marks.Count > MaxMarks) marks.RemoveRange(MaxMarks, marks.Count - MaxMarks);
@@ -660,7 +826,8 @@ namespace Thetis
     // - each cell's activity, quick to rise and slow to fall: a voice fills its whole width within a second or two; what
     //   stands alone and narrow (a spur, a carrier, CW) is taken out;
     // - the set of stations that explains the most activity: none nearer than 2 kHz to the next, each with its edge where
-    //   the quiet strip beside a carrier ends;
+    //   the quiet strip beside a carrier ends. This fork: the level must fall there too, by a good part of the voice's own
+    //   (a voice wider than 2.7 kHz, or with splatter beside it, was taken for two, and its edge for one inside it);
     // - a station's carrier on the grid (500 Hz or the step), the voice beginning 50 - 450 Hz from it.
     public sealed class ForkStationFinder
     {
@@ -689,6 +856,8 @@ namespace Thetis
         private const double EdgeInHz = 300.0, EdgeOutHz = 400.0;
         private const double GapHz = 130.0;     // the voice begins about this far from the carrier (40 m and 20 m: 50 - 250 Hz)
         private const float StationCost = 4.0f, CrowdCost = 5.0f, CellCost = 0.05f;   // in 50 Hz cells of full activity
+        private const double StepHz = 250.0;                            // each side of an edge
+        private const float StepCost = 1.0f, StepPart = 0.4f;           // for each dB the fall there lacks of this part of the voice's level
         private const double ShowSec = 0.45, KeepSec = 2.0;
         // Within a voice's width of a station shown in the last MemorySec another one must be seen this long: a voice
         // changes shape from one word to the next, a second station beside it stays
@@ -890,7 +1059,14 @@ namespace Thetis
                 return b > a ? sum[b] - sum[a] : 0.0f;
             };
             int wide = cellsOf(VoiceHz), space = Math.Max(1, cellsOf(MinSpacingHz)), inC = cellsOf(EdgeInHz), before = cellsOf(EdgeOutHz);
-            Func<int, float> edge = (e) => total(e, e + inC) - total(e - before, e);
+            float[] held = new float[n + 1];
+            for (int i = 0; i < n; i++) held[i + 1] = held[i] + _hold[usb ? i : n - 1 - i];
+            int stepC = cellsOf(StepHz);
+            Func<int, float> edge = (e) =>
+            {
+                float inside = (held[Math.Min(n, e + stepC)] - held[e]) / stepC, outside = (held[e] - held[Math.Max(0, e - stepC)]) / stepC;
+                return total(e, e + inC) - total(e - before, e) - StepCost * Math.Max(0.0f, StepPart * inside - (inside - outside));
+            };
             Func<int, int, float> cover = (e, w) => total(e, e + w) - CellCost * unit * w;
             // best[e]: the most that stations beginning at cell e or later explain; one begins at first[e], the next at next[e]
             float[] best = new float[n + 1];
@@ -1147,7 +1323,7 @@ namespace Thetis
             forkSnapReleaseFonts();
             float k = _d2dRenderTarget.DotsPerInch.Width * HighDpi.FontScale / 72f;
             _forkSnapMarkFont = new SharpDX.DirectWrite.TextFormat(fontFactory, "Arial", 6.75f * k);   // 9 px at 100 %
-            _forkSnapTagFont = new SharpDX.DirectWrite.TextFormat(fontFactory, "Arial", 9f * k);       // 12 px
+            _forkSnapTagFont = new SharpDX.DirectWrite.TextFormat(fontFactory, "Arial", 7.5f * k);     // 10 px
             _forkSnapBoxFont = new SharpDX.DirectWrite.TextFormat(fontFactory, "Arial", 8.25f * k);    // 11 px
             _forkSnapFontsOf = fontFactory;
             return true;
@@ -1247,6 +1423,20 @@ namespace Thetis
         {
             _forkSnapForget1 = true;
             _forkSnapForget2 = true;
+        }
+
+        // a spectrum for receiver rx's station finder (ForkSnapFine's thread)
+        public static void ForkSnapFeed(int rx, float[] db, int n, double firstHz, double stepHz, double resolutionHz, double loHz, double hiHz, double tSec)
+        {
+            _forkSnap[rx == 2 ? 1 : 0].Feed(db, n, firstHz, stepHz, resolutionHz, loHz, hiHz, tSec);
+        }
+
+        // receiver rx in USB / LSB
+        public static bool ForkSnapSsb(int rx, out bool usb)
+        {
+            DSPMode mode = rx == 1 ? rx1_dsp_mode : rx2_dsp_mode;
+            usb = mode == DSPMode.USB;
+            return usb || mode == DSPMode.LSB;
         }
 
         public static bool ForkSnapViewOf(int rx, out double startHz, out double widthHz)
@@ -1361,8 +1551,9 @@ namespace Thetis
             float lineAbove = 0f;
             int cx = display_cursor_x, cy = display_cursor_y;
             bool mine = cx >= 0 && cx < W && cy >= 0 && (_rx2_enabled ? (cy > displayTargetHeight / 2) == (rx == 2) : rx == 1);
-            if (exact && (mine || ForkSnap.Marks)) ForkSnapFine.Want(rx);
-            if ((ForkSnap.On || exact) && mine && ink != null && !ForkSnap.AltShown && Control.MouseButtons == MouseButtons.None && ForkSnapClickTunes(rx, W, cx, cy, exact))
+            if (m.Ssb) ForkSnapFine.WantVoices(rx, start, start + width);
+            else if (exact && (mine || ForkSnap.Marks)) ForkSnapFine.Want(rx);
+            if ((ForkSnap.On || exact) && mine && ink != null && !ForkSnap.AltShown && ForkSnap.ButtonsUp && ForkSnapClickTunes(rx, W, cx, cy, exact))
                 lineOn = eng.SnapAt(start + (cx + 0.5) / W * width, r, m, exact, t, out lineTune, out lineAbove);
 
             // ---- the marks: the triangles first, then the labels, strongest signal first, each over its triangle, else
@@ -1454,20 +1645,23 @@ namespace Thetis
                         float padX = (float)Math.Round(5f * sc), padY = (float)Math.Round(2f * sc);
                         if (ForkSnap.Target == 2)
                         {
-                            // the frequency a click tunes, as a solid tag: the SNAP colour on dark green (or swapped)
+                            // the frequency a click tunes: in the SNAP colour, or dark on a plate in that colour
                             tagText = ForkSnap.Dotted(tune);
                             SizeF sz = measureStringDX2D(tagText, _forkSnapTagFont);
+                            if (!ForkSnap.Inverted) padX = padY = 0f;
                             float w = sz.Width + 2f * padX, h = sz.Height + 2f * padY;
                             float bx = x0 + lineW + gap, top = (float)Math.Round(Math.Max(yTop, foot - h));
                             if (bx + w > W) bx = x0 - gap - w;
                             bx = (float)Math.Round(bx);
                             Color solid = Color.FromArgb(255, colour);
-                            SharpDX.Direct2D1.Brush back = getDXBrushForColour(ForkSnap.Inverted ? solid : ForkSnap.TagBack);
-                            SharpDX.Direct2D1.Brush text = getDXBrushForColour(ForkSnap.Inverted ? ForkSnap.TagBack : solid);
-                            SharpDX.Direct2D1.RoundedRectangle rr = new SharpDX.Direct2D1.RoundedRectangle();
-                            rr.Rect = new SharpDX.RectangleF(bx - 0.5f, top - 0.5f, w, h);
-                            rr.RadiusX = rr.RadiusY = (float)Math.Round(3f * sc);
-                            _d2dRenderTarget.FillRoundedRectangle(rr, back);
+                            SharpDX.Direct2D1.Brush text = getDXBrushForColour(ForkSnap.Inverted ? ForkSnap.TagText : solid);
+                            if (ForkSnap.Inverted)
+                            {
+                                SharpDX.Direct2D1.RoundedRectangle rr = new SharpDX.Direct2D1.RoundedRectangle();
+                                rr.Rect = new SharpDX.RectangleF(bx - 0.5f, top - 0.5f, w, h);
+                                rr.RadiusX = rr.RadiusY = (float)Math.Round(3f * sc);
+                                _d2dRenderTarget.FillRoundedRectangle(rr, getDXBrushForColour(solid));
+                            }
                             drawStringDX2D(tagText, _forkSnapTagFont, text, bx + padX, top + padY);
                         }
                         else if (ForkSnap.Target == 1)
@@ -1545,7 +1739,8 @@ namespace Thetis
         {
             _forkShiftPress = null;
             if (!forkShiftOnSignal(e, out _forkShiftRx, out _forkShiftHz)) return false;
-            ForkSnapFine.Want(_forkShiftRx);
+            bool usb;
+            if (!Display.ForkSnapSsb(_forkShiftRx, out usb)) ForkSnapFine.Want(_forkShiftRx);
             _forkShiftPress = e;
             return true;
         }
@@ -1578,7 +1773,9 @@ namespace Thetis
             MouseEventArgs press = _forkShiftPress;
             _forkShiftPress = null;
             int rx = _forkShiftRx;
-            ForkSnapFine.WaitFresh(rx, 150);
+            bool usb;
+            if (Display.ForkSnapSsb(rx, out usb)) ForkSnapFine.WaitVoice(rx, _forkShiftHz, usb, 150);
+            else ForkSnapFine.WaitFresh(rx, 150);
             double tune;
             float above;
             if (!Display.ForkSnapAtX(rx, press.X, pnlDisplay.Width, true, out tune, out above)) tune = _forkShiftHz;
@@ -1634,7 +1831,7 @@ namespace Thetis
             cmb.Width = HighDpi.Px(228);
             cmb.SelectedIndex = Math.Max(0, Math.Min(2, ForkSnap.Target));
             grp.Controls.Add(cmb);
-            CheckBox chkInv = forkSnapCheck(grp, "chkForkSnapInverted", "Swap the frequency's text and background colours", 32, 126, ForkSnap.Inverted);
+            CheckBox chkInv = forkSnapCheck(grp, "chkForkSnapInverted", "The frequency on a plate in that colour", 32, 126, ForkSnap.Inverted);
             forkNnrLabel(grp, "Colour:", 12, 156, 60);
             ColorButton clr = new ColorButton();
             clr.Name = "clrbtnForkSnap";
@@ -1699,16 +1896,16 @@ namespace Thetis
             how.Name = "grpForkSnapHow";
             how.Text = "How it works";
             how.Location = new Point(HighDpi.Px(8), HighDpi.Px(206));
-            how.Size = new Size(HighDpi.Px(700), HighDpi.Px(150));
+            how.Size = new Size(HighDpi.Px(700), HighDpi.Px(166));
             forkNnrLabel(how, "AM, SAM, DSB, FM: the strongest signal within 8 px of the mouse that stands 10 dB or more over the noise floor; " +
                 "the VFO goes to its middle, on the tune step.\r\n" +
                 "USB, LSB: the voice the mouse is in; the VFO goes to its carrier, beside the voice (on the tune step from 500 Hz to 1 kHz, " +
-                "else on 500 Hz). A carrier alone is no station.\r\n" +
+                "else on 500 Hz). A carrier alone is no station. With Shift: the carrier as the voice's pitch tells it, to 10 Hz, after a few seconds of speech.\r\n" +
                 "CW, DIGL, DIGU: the peak, on the tune step up to 100 Hz, else on 10 Hz.\r\n" +
                 "Shift + click: the signal's own centre (AM: the carrier) to 10 Hz, off the step - with Snap off too, and inside " +
                 "the passband. The next wheel notch goes back onto the step. Alt + click: the exact spot.\r\n" +
                 "A click tunes to the mouse with CTUN on (or with click tune on); inside the passband a click moves nothing, as before.",
-                12, 20, 676, 124);
+                12, 20, 676, 140);
             tp.Controls.Add(how);
             tcAppearance.TabPages.Add(tp);
         }

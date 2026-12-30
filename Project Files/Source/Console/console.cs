@@ -45740,6 +45740,7 @@ namespace Thetis
                     forkSnapTest(parts); // SNAP on a made-up band (ForkSnapTest.cs)
                 }
                 else if (parts[0] == "snapbins") forkSnapBinsTest();
+                else if (parts[0] == "snapvoice") forkSnapVoiceTest(parts);
                 else if (parts[0] == "looktest") SetupForm.ForkLookTest(); // the skins' own colours (ForkLookTest.cs)
                 else if (parts[0] == "skinset" && parts.Length > 1) SetupForm.ForkSkinSet(parts[1]);
                 else if (parts[0] == "pbclick")

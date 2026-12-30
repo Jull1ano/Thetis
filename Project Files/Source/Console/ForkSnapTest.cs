@@ -8,6 +8,11 @@ the clicks can be checked and pictured with the radio off.
                                       SNAP off, Shift held, the mouse on a station inside the passband
   THETIS_HIDPI_OPEN=snapbins          the radio off: a tone fed to the analyzer; the FFT's bins and the columns put it on
                                       the same frequency
+  THETIS_HIDPI_OPEN=snapvoice[:show][:columns]  the radio off: made-up speech in USB, then in LSB, fed to the analyzer: each voice's
+                                      mark, a click and a Shift + click. With THETIS_SNAP_IQ=<16 bit I/Q wav>|<centre
+                                      kHz>|<U or L>|<carriers known, kHz, with commas> a recording instead (each station's
+                                      readings; it passes when nine in ten are right). show: the mouse stays on the first;
+                                      columns: the stations from the display's columns, as before the FFT's bins
 
 This program is free software; you can redistribute it and/or modify it under the terms of the GNU
 General Public License as published by the Free Software Foundation; either version 2 of the License,
@@ -692,6 +697,7 @@ namespace Thetis
                         _chkForkMarks, new object[] { new MouseEventArgs(MouseButtons.Right, 1, 5, 5, 0) });
                     report(SetupForm.Visible && SetupForm.ForkSnapTabShown, "a right click on Marks opens Setup > Appearance > Snap");
                     SetupForm.Hide();
+                    HighDpi.Log(tag + " frames with a real mouse button held meanwhile: " + ForkSnap.TestButtons);
                     ForkSnap.Save();    // the buttons saved the test's own values on the way
                     ForkSnap.RaiseChanged();
                     HighDpi.Log(tag + " " + (fails == 0 ? "ALL PASS" : fails + " FAILED"));
@@ -815,6 +821,387 @@ namespace Thetis
                 HighDpi.Log(tag + " " + (fails == 0 ? "ALL PASS" : fails + " FAILED"));
             });
             forkSnapRun(tag, plan, 400, null);
+        }
+
+        // ---- speech through the analyzer
+        private sealed class SnapIq
+        {
+            public double Rate, CentreHz;       // of the sound: 0 Hz of it is CentreHz
+            public float[] I, Q;
+
+            public static SnapIq Load(string path, double centreHz)
+            {
+                SnapIq w = new SnapIq { CentreHz = centreHz };
+                using (System.IO.BinaryReader f = new System.IO.BinaryReader(System.IO.File.OpenRead(path)))
+                {
+                    f.ReadBytes(12);
+                    while (f.BaseStream.Position + 8 <= f.BaseStream.Length)
+                    {
+                        string id = System.Text.Encoding.ASCII.GetString(f.ReadBytes(4));
+                        long size = Math.Min(f.ReadUInt32(), f.BaseStream.Length - f.BaseStream.Position);
+                        byte[] b = f.ReadBytes((int)size);
+                        if (id == "fmt ") w.Rate = BitConverter.ToUInt32(b, 4);
+                        if (id != "data") continue;
+                        w.I = new float[b.Length / 4];
+                        w.Q = new float[b.Length / 4];
+                        for (int i = 0; i < w.I.Length; i++)
+                        {
+                            w.I[i] = BitConverter.ToInt16(b, 4 * i) / 32768f;
+                            w.Q[i] = BitConverter.ToInt16(b, 4 * i + 2) / 32768f;
+                        }
+                        break;
+                    }
+                }
+                return w;
+            }
+
+            // voices at offs[] (Hz from the centre) reaching to widths[], pitches about pitch[], over a noise floor
+            public static SnapIq Speech(double centreHz, bool usb, double[] offs, double[] widths, double[] pitch, double toneOff)
+            {
+                const double sec = 16.0;
+                SnapIq w = new SnapIq { Rate = 96000.0, CentreHz = centreHz };
+                int n = (int)(sec * w.Rate);
+                w.I = new float[n];
+                w.Q = new float[n];
+                Random rnd = new Random(7);
+                for (int i = 0; i < n; i++)
+                {
+                    double r = 2e-5 * Math.Sqrt(-2.0 * Math.Log(1.0 - rnd.NextDouble())), a = 2.0 * Math.PI * rnd.NextDouble(), p = 2.0 * Math.PI * toneOff * i / w.Rate;
+                    w.I[i] = (float)(r * Math.Cos(a) + 4e-3 * Math.Cos(p));
+                    w.Q[i] = (float)(r * Math.Sin(a) + 4e-3 * Math.Sin(p));
+                }
+                double dir = usb ? 1.0 : -1.0;
+                for (int v = 0; v < offs.Length; v++)
+                {
+                    int at = 0;
+                    while (at < n)
+                    {
+                        // a syllable: the pitch glides, two formants; now and then a pause
+                        int len = (int)((0.14 + 0.16 * rnd.NextDouble()) * w.Rate);
+                        double f0 = pitch[v] * (0.72 + 0.6 * rnd.NextDouble()), f1 = f0 * (0.88 + 0.24 * rnd.NextDouble());
+                        double form1 = 350.0 + 450.0 * rnd.NextDouble(), form2 = 1000.0 + 1500.0 * rnd.NextDouble();
+                        int count = (int)(widths[v] / Math.Min(f0, f1));
+                        double[] amp = new double[count + 1], start = new double[count + 1];
+                        for (int h = 1; h <= count; h++)
+                        {
+                            double f = 0.5 * (f0 + f1) * h;
+                            amp[h] = f < 80.0 || f > widths[v] ? 0.0 : 3e-3 * (0.12 + Math.Exp(-Math.Pow((f - form1) / 160.0, 2)) + 0.6 * Math.Exp(-Math.Pow((f - form2) / 260.0, 2)));
+                            start[h] = 2.0 * Math.PI * rnd.NextDouble();
+                        }
+                        double ph = 0.0;
+                        for (int i = 0; i < len && at + i < n; i++)
+                        {
+                            double u = (double)i / len, env = Math.Sin(Math.PI * u), carrier = 2.0 * Math.PI * offs[v] * (at + i) / w.Rate;
+                            ph += 2.0 * Math.PI * (f0 + (f1 - f0) * u) / w.Rate;
+                            double si = 0.0, sq = 0.0;
+                            for (int h = 1; h <= count; h++)
+                            {
+                                if (amp[h] <= 0.0) continue;
+                                double p = carrier + dir * (h * ph + start[h]);
+                                si += amp[h] * Math.Cos(p);
+                                sq += amp[h] * Math.Sin(p);
+                            }
+                            w.I[at + i] += (float)(env * si);
+                            w.Q[at + i] += (float)(env * sq);
+                        }
+                        at += len + (int)((rnd.NextDouble() < 0.2 ? 0.35 : 0.04) * w.Rate);
+                    }
+                }
+                return w;
+            }
+        }
+
+        private void forkSnapVoiceTest(string[] parts)
+        {
+            const string tag = "snapvoice";
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            if (PowerOn) { HighDpi.Log(tag + " FAIL the radio is on"); return; }
+            bool show = Array.IndexOf(parts, "show") > 0;
+            string file = Environment.GetEnvironmentVariable("THETIS_SNAP_IQ");
+            int fails = 0;
+            Action<bool, string> report = (ok, what) =>
+            {
+                if (!ok) fails++;
+                HighDpi.Log(tag + " " + (ok ? "PASS" : "FAIL") + " " + what);
+            };
+            SpecHPSDR spec = specRX.GetSpecRX(0);
+            bool bins = Array.IndexOf(parts, "columns") < 0;
+            int rate = spec.SampleRate;
+
+            // the feeder: the sound at the analyzer's rate, its 0 Hz moved to where the panadapter has CentreHz
+            object sync = new object();
+            SnapIq iq = null;
+            double shiftHz = 0.0, noiseOf = 1.0;
+            bool feeding = true;
+            System.Threading.Thread feeder = new System.Threading.Thread(() =>
+            {
+                const int taps = 32, phases = 512;
+                // the analyzer reads its own block size, which goes with the mode: room for the largest
+                double[] pi = new double[32768], pq = new double[32768], kern = new double[taps * (phases + 1)], hiss = new double[65536];
+                double kernOf = 0.0, turn = 0.0;
+                Random rnd = new Random(5);
+                for (int i = 0; i < hiss.Length; i++) hiss[i] = 2e-6 * Math.Sqrt(-2.0 * Math.Log(1.0 - rnd.NextDouble())) * Math.Cos(2.0 * Math.PI * rnd.NextDouble());
+                long sent = 0;
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                while (feeding && !IsDisposed)
+                {
+                    SnapIq w;
+                    double shift, noise;
+                    lock (sync) { w = iq; shift = shiftHz; noise = noiseOf; }
+                    if (w == null) { sent = (long)(sw.Elapsed.TotalSeconds * rate); System.Threading.Thread.Sleep(5); continue; }
+                    if (kernOf != w.Rate)
+                    {
+                        kernOf = w.Rate;
+                        double cut = 0.96 * Math.Min(1.0, rate / w.Rate);
+                        for (int p = 0; p <= phases; p++)
+                            for (int k = 0; k < taps; k++)
+                            {
+                                double x = k - taps / 2 + 1 - (double)p / phases, a = Math.PI * x * cut;
+                                kern[p * taps + k] = cut * (Math.Abs(a) < 1e-9 ? 1.0 : Math.Sin(a) / a) * (Math.Abs(x) < taps / 2 ? 0.5 + 0.5 * Math.Cos(2.0 * Math.PI * x / taps) : 0.0);
+                            }
+                    }
+                    while (feeding && sent < sw.Elapsed.TotalSeconds * rate)
+                    {
+                        int len = w.I.Length;
+                        double step = w.Rate / rate, at0 = sent * step % len;
+                        int block = Math.Max(1, Math.Min(pi.Length, spec.BlockSize)), h0 = rnd.Next(hiss.Length), h1 = rnd.Next(hiss.Length);
+                        for (int i = 0; i < block; i++)
+                        {
+                            double at = at0 + i * step;
+                            int a = (int)at, p = (int)((at - a) * phases + 0.5) * taps;
+                            double si = 0.0, sq = 0.0;
+                            for (int k = 0; k < taps; k++)
+                            {
+                                int j = a + k - taps / 2 + 1;
+                                if (j < 0) j += len;
+                                while (j >= len) j -= len;
+                                si += kern[p + k] * w.I[j];
+                                sq += kern[p + k] * w.Q[j];
+                            }
+                            double c = Math.Cos(turn), s = Math.Sin(turn);
+                            // a little noise where the sound has none (outside its band)
+                            pi[i] = si * c - sq * s + noise * hiss[(h0 + i) & 65535];
+                            pq[i] = si * s + sq * c + noise * hiss[(h1 + i) & 65535];
+                            turn = (turn + 2.0 * Math.PI * shift / rate) % (2.0 * Math.PI);
+                        }
+                        unsafe { fixed (double* x = pi) fixed (double* y = pq) forkFeedAnalyzer(0, 0, 0, x, y); }
+                        sent += block;
+                    }
+                    System.Threading.Thread.Sleep(2);
+                }
+            });
+            feeder.IsBackground = true;
+
+            // the columns, as the display takes them from the analyzer
+            float[] px = new float[16384];
+            Display.ForkSnapTestSpectrum columns = (rx, dbm, n, startHz, hzPerCol, tSec) =>
+            {
+                int flag = 0;
+                if (rx == 1) unsafe { fixed (float* p = px) SpecHPSDRDLL.GetPixels(0, 0, p, ref flag); }
+                int have = Math.Max(1, spec.Pixels);
+                for (int i = 0; i < n; i++) dbm[i] = rx == 1 ? px[Math.Min(px.Length - 1, (int)((long)i * have / n))] : -140f;
+            };
+
+            Func<double, int> xOf = (hz) =>
+            {
+                int x;
+                Display.ForkSnapXOfHz(1, hz, pnlDisplay.Width, out x);
+                return x;
+            };
+            Func<double> vfoHz = () => Math.Round(VFOAFreq * 1e6);
+            Action<int> click = (x) =>
+            {
+                int y = pnlDisplay.Height / 4;
+                pnlDisplay_MouseMove(pnlDisplay, new MouseEventArgs(MouseButtons.None, 0, x, y, 0));
+                pnlDisplay_MouseDown(pnlDisplay, new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
+                pnlDisplay_MouseUp(pnlDisplay, new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
+            };
+            bool wasOn = ForkSnap.On, wasMarks = ForkSnap.Marks;
+            List<Action> plan = new List<Action>();
+            Action wait = () => { };
+            double hoverHz = 0.0;
+
+            // after the mode: the band memory brings back the step last used in it
+            Action step100 = () => { for (int i = 0; i < tune_step_list.Count; i++) if (tune_step_list[i].StepHz == 100) TuneStepIndex = i; };
+
+            Action<SnapIq, bool> tune = (w, usb) =>
+            {
+                ForkSnap.TestShift = false;
+                ForkSnap.TestAlt = false;
+                ForkSnap.On = ForkSnap.Marks = true;
+                ForkSnap.RaiseChanged();
+                if (rx2_enabled) RX2Enabled = false;
+                if (_click_tune_display) ClickTuneDisplay = false;
+                RX1DSPMode = usb ? DSPMode.USB : DSPMode.LSB;
+                VFOAFreq = Math.Round(w.CentreHz * 1e-6, 6);
+                ClickTuneDisplay = true;
+                ForkSnapFine.TestRun(bins);
+                Display.ForkSnapTest = columns;
+            };
+            Action<SnapIq> feed = (w) =>
+            {
+                double zero, s0, w0;
+                Display.ForkSnapZeroHz(1, out zero);
+                Display.ForkSnapViewOf(1, out s0, out w0);
+                Display.ForkSnapForget();
+                lock (sync) { iq = w; shiftHz = w.CentreHz - zero; noiseOf = string.IsNullOrEmpty(file) ? 200.0 : 1.0; }
+                if (!feeder.IsAlive) feeder.Start();
+                HighDpi.Log(tag + " " + RX1DSPMode + ", rate " + rate + ", FFT " + spec.FFTSize + " (" + ((double)rate / spec.FFTSize).ToString("0.00", ci) + " Hz a bin), blocks of " + spec.BlockSize + (bins ? "" : ", from the columns") + ", view " +
+                    s0.ToString("0", ci) + " + " + w0.ToString("0", ci) + " Hz, " + (w0 / Math.Max(1, pnlDisplay.Width)).ToString("0.0", ci) + " Hz a column, step " + CurrentTuneStepHz);
+            };
+            Func<string> marks = () =>
+            {
+                List<string> l = new List<string>();
+                foreach (ForkSnapEngine.Mark m in Display.ForkSnapMarksDrawn(1)) l.Add(ForkSnap.MarkKHz(m.TuneHz));
+                return string.Join(" ", l.ToArray());
+            };
+
+            if (!string.IsNullOrEmpty(file))
+            {
+                string[] f = file.Split('|');
+                double centre = double.Parse(f[1], ci) * 1000.0;
+                bool usb = f[2] == "U";
+                List<double> known = new List<double>();
+                foreach (string s in f[3].Split(',')) known.Add(Math.Round(double.Parse(s, ci) * 1000.0));
+                SnapIq w = SnapIq.Load(f[0], centre);
+                int[,] n = new int[known.Count, 6];     // each: looked, found, right, Shift, sure, within 30 Hz
+                string[] last = new string[known.Count];
+                plan.Add(() => tune(w, usb));
+                plan.Add(() => { step100(); feed(w); });
+                hoverHz = known[0] + (usb ? 1300 : -1300);
+                for (int i = 0; i < 8; i++) plan.Add(wait);
+                double cpu0 = 0.0, busy0 = 0.0, t0 = 0.0;
+                plan.Add(() =>
+                {
+                    cpu0 = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds;
+                    busy0 = ForkSnapFine.BusySec;
+                    t0 = Display.ForkSnapNowSec;
+                });
+                for (int r = 0; !show && r < 90; r++)
+                    plan.Add(() =>
+                    {
+                        double s0, w0;
+                        Display.ForkSnapViewOf(1, out s0, out w0);
+                        for (int i = 0; i < known.Count; i++)
+                        {
+                            double c = known[i], at = c + (usb ? 1300 : -1300), t, near = Math.Round(c / 500.0) * 500.0;
+                            float above;
+                            if (Math.Min(at, c) < s0 + 1000 || Math.Max(at, c) > s0 + w0 - 1000) continue;
+                            n[i, 0]++;
+                            if (!Display.ForkSnapAtX(1, xOf(at), pnlDisplay.Width, false, out t, out above)) continue;
+                            n[i, 1]++;
+                            if (Math.Abs(t - near) < 1.0 || Math.Abs(c - near) > 200.0 && Math.Abs(t - c) < 320.0) n[i, 2]++;
+                            else last[i] += " " + ForkSnap.Dotted(t);
+                            Display.ForkSnapAtX(1, xOf(at), pnlDisplay.Width, true, out t, out above);
+                            n[i, 3]++;
+                            if (Math.Abs(t - c) < 320.0) n[i, 4]++;
+                            if (Math.Abs(t - c) <= 30.0) n[i, 5]++;
+                        }
+                    });
+                plan.Add(() =>
+                {
+                    if (show) return;
+                    double sec = Display.ForkSnapNowSec - t0;
+                    int found = 0, right = 0, shift = 0, near = 0, looked = 0;
+                    for (int i = 0; i < known.Count; i++)
+                    {
+                        HighDpi.Log(tag + " " + ForkSnap.Dotted(known[i]) + ": looked " + n[i, 0] + ", found " + n[i, 1] + ", right " + n[i, 2] + "; Shift within 320 Hz " + n[i, 4] + ", 30 Hz " + n[i, 5] +
+                            (last[i] == null ? "" : " | wrong:" + last[i]));
+                        looked += n[i, 0]; found += n[i, 1]; right += n[i, 2]; shift += n[i, 3]; near += n[i, 5];
+                    }
+                    HighDpi.Log(tag + " marks now: " + marks());
+                    HighDpi.Log(tag + " the pitch of all " + known.Count + " stations at once: " + (100.0 * (ForkSnapFine.BusySec - busy0) / sec).ToString("0.0", ci) + " % of one core; Thetis with this test " +
+                        (100.0 * (System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds - cpu0) / sec).ToString("0", ci) + " %");
+                    report(right >= 0.9 * found && found > 0.5 * looked, "found " + found + " of " + looked + ", right " + right + "; Shift within 30 Hz " + near + " of " + shift);
+                });
+            }
+            else
+            {
+                foreach (bool side in new bool[] { true, false })
+                {
+                    bool usb = side;
+                    double centre = usb ? 14200000 : 7100000, dir = usb ? 1.0 : -1.0;
+                    // off the step by 70 Hz; a wide one on a half kHz; one 7 Hz off a whole one; a carrier alone
+                    double[] offs = { -22070, 9500, 27007 }, widths = { 2700, 3200, 2500 }, pitch = { 190, 140, 115 };
+                    double[] plain = { -22000, 9500, 27000 }, exact = { -22070, 9500, 27000 };
+                    if (!usb)
+                        for (int i = 0; i < 3; i++)
+                        {
+                            offs[i] = -offs[i];
+                            plain[i] = -plain[i];
+                            exact[i] = -exact[i];
+                        }
+                    double spur = usb ? -6000 : 6000;
+                    SnapIq w = null;
+                    plan.Add(() =>
+                    {
+                        w = SnapIq.Speech(centre, usb, offs, widths, pitch, spur);
+                        lock (sync) iq = new SnapIq { Rate = 96000.0, CentreHz = centre, I = new float[9600], Q = new float[9600] };     // the last band's voices go
+                        tune(w, usb);
+                    });
+                    for (int i = 0; i < 6; i++) plan.Add(wait);
+                    plan.Add(() => { step100(); feed(w); });
+                    for (int i = 0; i < 12; i++) plan.Add(wait);
+                    if (show && usb) { hoverHz = centre + offs[0] + 1200; break; }
+                    plan.Add(() =>
+                    {
+                        ForkSnapEngine.Mark[] got = Display.ForkSnapMarksDrawn(1);
+                        bool ok = got.Length == 3;
+                        foreach (double p in plain) ok = ok && Array.Exists(got, (m) => Math.Abs(m.TuneHz - centre - p) < 1.0);
+                        report(ok, RX1DSPMode + " one mark a voice, none on the carrier alone: " + marks());
+                    });
+                    for (int k = 0; k < 3; k++)
+                    {
+                        int v = k;
+                        double at = centre + offs[v] + dir * 1200;
+                        // the mouse on the voice for some seconds, then the clicks
+                        for (int i = 0; i < 12; i++)
+                            plan.Add(() =>
+                            {
+                                ForkSnap.TestShift = true;
+                                pnlDisplay_MouseMove(pnlDisplay, new MouseEventArgs(MouseButtons.None, 0, xOf(at), pnlDisplay.Height / 4, 0));
+                                double t;
+                                float above;
+                                Display.ForkSnapAtX(1, xOf(at), pnlDisplay.Width, true, out t, out above);
+                            });
+                        plan.Add(() =>
+                        {
+                            string text = Display.ForkSnapTagText(1);
+                            click(xOf(at));
+                            double got = vfoHz();
+                            report(Math.Abs(got - centre - exact[v]) <= 30.0, RX1DSPMode + " Shift + click on the voice at " + ForkSnap.Dotted(centre + offs[v]) + " (pitch about " + pitch[v] + " Hz, " + widths[v] + " Hz wide): " +
+                                ForkSnap.Dotted(got) + ", the tag before it \"" + text + "\"");
+                            VFOAFreq = Math.Round(centre * 1e-6, 6);
+                            ForkSnap.TestShift = false;
+                        });
+                        plan.Add(() =>
+                        {
+                            click(xOf(at));
+                            double got = vfoHz();
+                            report(Math.Abs(got - centre - plain[v]) < 1.0, RX1DSPMode + " click on it: " + ForkSnap.Dotted(got) + " want " + ForkSnap.Dotted(centre + plain[v]));
+                            VFOAFreq = Math.Round(centre * 1e-6, 6);
+                        });
+                    }
+                }
+            }
+            plan.Add(() =>
+            {
+                if (show) return;
+                feeding = false;
+                ForkSnapFine.TestRun(false);
+                Display.ForkSnapTest = null;
+                ForkSnap.TestShift = ForkSnap.TestAlt = null;
+                ForkSnap.On = wasOn;
+                ForkSnap.Marks = wasMarks;
+                ForkSnap.RaiseChanged();
+                HighDpi.Log(tag + " " + (fails == 0 ? "ALL PASS" : fails + " FAILED"));
+            });
+            if (show) plan.Add(() => ForkSnap.TestShift = Array.IndexOf(parts, "shift") > 0);
+            forkSnapRun(tag, plan, 400, () =>
+            {
+                if (show) pnlDisplay_MouseMove(pnlDisplay, new MouseEventArgs(MouseButtons.None, 0, xOf(hoverHz), pnlDisplay.Height / 4, 0));
+                return show;
+            });
         }
     }
 }

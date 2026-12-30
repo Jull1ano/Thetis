@@ -517,7 +517,8 @@ mouse (CTUN on, or click tune on) goes to the signal near the mouse instead of t
   (steps over 25 kHz: on 10 Hz).
 - USB, LSB: the voice the mouse is in (`ForkStationFinder`, a port of ArtSDR's `dsp/StationFinder`: the whole view
   explained by stations, each a block of audio up to 2.7 kHz wide beside its carrier); the VFO goes to its carrier, on
-  the tune step from 500 Hz to 1 kHz, else on 500 Hz. A carrier or a tone alone is no station: a plain click.
+  the tune step from 500 Hz to 1 kHz, else on 500 Hz. A carrier or a tone alone is no station: a plain click. Better than
+  ArtSDR's since 2026-12-30: "USB / LSB" below.
 - CWL, CWU, DIGL, DIGU: the peak, on the tune step up to 100 Hz, else on 10 Hz (DIG: off the tone by the click tune
   offset, as a stock click). DRM: no snap.
 - Shift + click: the signal's own centre, off the step (below). Alt + click: the exact spot, no snap.
@@ -526,7 +527,7 @@ mouse (CTUN on, or click tune on) goes to the signal near the mouse instead of t
 **Shift + click** (2026-12-30, as ArtSDR's -ui.22 / -ui.23; the ArtSDR session was asked):
 
 - The centre: AM / SAM the carrier, CW / DIG the tone, FM / DSB the middle of the signal, USB / LSB the voice's carrier
-  (the station finder's, on its grid: the same as without Shift). A carrier, a tone and any signal under 3 columns wide is
+  from its pitch, to 10 Hz (below; ArtSDR has no more than the station finder's grid there). A carrier, a tone and any signal under 3 columns wide is
   taken from the FFT's own bins (`ForkSnapFine`), not from the display's columns: the strongest bin within a column and a
   half (3 bins at least), then a parabola through three. To 10 Hz, or 1 Hz when a bin is under 10 Hz (384 kHz with the
   largest FFT: 1.46 Hz a bin). With the radio off or just retuned: from the columns, to 10 Hz.
@@ -540,6 +541,29 @@ mouse (CTUN on, or click tune on) goes to the signal near the mouse instead of t
 - `Common.ShiftKeyDown` (GetKeyState) is the state the calling thread has read from its messages; the display thread reads
   none. What is drawn uses `ForkSnap.ShiftShown` (GetAsyncKeyState, and only while Thetis is in front).
 
+**USB / LSB** (2026-12-30, after the user's "the snapping sucks for some freq": a voice ending at 3745 was snapped to 3744):
+
+- The station finder reads the FFT's own bins, in groups of up to 50 Hz, as ArtSDR's does (`ForkSnapFine.takeVoices`: one
+  FFT four times a second while SNAP, Marks or Shift is on in SSB). It was given the display's columns before, 70 to 90 Hz
+  each and averaged: on recordings it found half to two thirds of what it finds now. No bins (the radio off): the columns.
+- An edge of a voice must also be a fall of the level, by 40 % of the voice's own height within 250 Hz (`StepHz`,
+  `StepPart`, `StepCost` in `ForkStationFinder.find`). A voice wider than 2.7 kHz was cut in two, or its edge put inside it.
+- The carrier from the pitch (`ForkSnapVoice.cs`): the harmonics of a voiced sound lie at once, twice, three times ... the
+  pitch from the carrier, whatever the pitch is; a comb slid along the spectrum over some seconds of speech fits only on
+  the carrier. Worked out for the voice under the mouse only, on `ForkSnapFine`'s thread, from the last 4 s of the band
+  (kept in memory, so it is often there at once) and on for 6.5 s. Shift goes there (on 500 Hz when within 20 Hz of it);
+  without Shift it only decides between two places of the grid. Not sure: the finder's carrier, as before.
+- Measured in Thetis itself, radio off, two recordings of 40 m and 20 m with 13 known stations each (`snapvoice`; 1170 looks
+  each, 384 kHz, FFT 262144): placed right 912 and 851 times (from the columns, with the new edge rule: 571 and 656), wrong
+  47 and 40. With Shift 84 % and 81 % of the readings lie within 30 Hz of the carrier in the list; many of the others are
+  another station of the same contact, 100 to 200 Hz off. The pitch of all 13 at once takes a tenth of one core.
+- A pitch reading counts when it stands 1.2 times (3 s: 1.3) over the next best place; another carrier than the known one
+  counts once it has stayed 3 s; round places (500 Hz) weigh 1.1; a sure carrier is kept 30 s.
+- Known limits: a low voice (under 150 Hz) sent without its lowest harmonics can be read one pitch, some 100 Hz, too far
+  into the voice (made-up voices; leaving the missing harmonics out cures it and makes the recordings much worse). A strong
+  voice that starts between two stations still remembered takes some 6 s to get its own place (with ArtSDR's rule over 10 s;
+  rewarding a steep edge did not help). An FFT with more than 16 Hz a bin gives no pitch: Shift then uses the grid.
+
 What is shown, all in the SNAP colour (default ArtSDR's green, 70 225 110):
 
 - a small triangle over each signal found (the strongest 40 in view) and over it the frequency a click there tunes,
@@ -547,7 +571,8 @@ What is shown, all in the SNAP colour (default ArtSDR's green, 70 225 110):
   it, one or two lines up) and of the frequency scale; where a signal reaches the top its label goes beside the
   triangle, off the signal's own line.
 - with the mouse near a signal a 2 px line where a click will tune, through the panadapter and the waterfall, and by
-  choice beside it the frequency as a solid tag ("7.120"; the Hz only when they are not 000: "7.120.500"), or a box
+  choice beside it the frequency ("7.120"; the Hz only when they are not 000: "7.120.500"; 10 px at 100 %, no background
+  since the evening of 2026-12-30, 12 px on dark green before), or a box
   "CLICK 7.120 AM +46 dB", or nothing. The tag and the box sit at the foot of the panadapter, just over the waterfall,
   clear of the frequency scale (2026-12-30; before that at the top, always with the Hz). The mark under the line gives
   its label up to the tag. No line where a click would not tune to the mouse (CTUN and
@@ -556,7 +581,7 @@ What is shown, all in the SNAP colour (default ArtSDR's green, 70 225 110):
 
 Options (Setup > Appearance > Snap; saved in `fork_snap.txt` in the settings folder): Snap, Mark the signals found,
 Show their frequencies, Show where a click will tune (the line only / the line and a CLICK box / the line and the
-frequency), Swap the frequency's text and background colours, Colour.
+frequency), The frequency on a plate in that colour (dark text; off by default), Colour.
 
 Buttons (2026-12-30, `ForkLook.cs`): SNAP right of CTUN, Marks in the free row under CTUN; they switch the two options of
 Setup and follow them, a right click opens the Snap tab. They wear CTUN's pictures in every skin (`Skin.forkPictures`) and
@@ -573,8 +598,7 @@ fallen (some seconds for a strong one), as in ArtSDR. One difference from ArtSDR
 percentile of the held levels, not of the frame's. With AVG off the noise's own held peaks stand 10 dB and more over
 the frame's 20th percentile, so noise was marked as signals (33 marks on a made-up band with one carrier; `snaptest`
 shows both). It needs the panadapter: with the display on Waterfall alone
-clicks are stock. SSB accuracy follows the zoom (the finder reads the display's columns; fine up to about 100 Hz a
-pixel). `class Display` is `partial` now. Small edits in `display.cs` (4 calls), `console.cs` (2 calls, the load, the
+clicks are stock. `class Display` is `partial` now. Small edits in `display.cs` (4 calls), `console.cs` (2 calls, the load, the
 test hook), `setup.cs` (1 call).
 
 Test hooks (radio off: a made-up band in place of the spectrum, `ForkSnapTest.cs`): `snaptest` - AM on and off the
@@ -582,6 +606,9 @@ step, Shift, Alt, the SNAP and Marks buttons, the tag / CLICK box, noise as with
 RX2, Shift with SNAP off / inside the passband / on an edge / with CTUN off and its drags; it ends
 "snaptest ALL PASS" - and `snapshow[:usb][:rx2][:shift]`, the band left up with the mouse on a signal, for a picture.
 `snapbins`: a tone fed to WDSP's analyzer with the radio off; the bins and the columns must put it on its frequency.
+`snapvoice[:show][:columns]`: speech fed to the analyzer, made up (USB, then LSB) or, with `THETIS_SNAP_IQ` = a 16 bit I/Q
+wav|its centre in kHz|U or L|the carriers known in kHz, a recording: how often each station is found and placed right,
+without and with Shift. `columns`: with the old source, for comparison.
 Not tried on live signals yet, and the real Shift key not either (the tests hold it by `ForkSnap.TestShift`).
 
 ## The VFO line

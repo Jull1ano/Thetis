@@ -674,6 +674,7 @@
     </Compile>
     <Compile Include="SmoothPan.cs" />
     <Compile Include="ForkSnap.cs" />
+    <Compile Include="ForkSnapVoice.cs" />
     <Compile Include="ForkSnapTest.cs" />
     <Compile Include="ForkLook.cs" />
     <Compile Include="ForkLookTest.cs" />
