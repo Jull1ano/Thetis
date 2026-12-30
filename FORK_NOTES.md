@@ -520,8 +520,25 @@ mouse (CTUN on, or click tune on) goes to the signal near the mouse instead of t
   the tune step from 500 Hz to 1 kHz, else on 500 Hz. A carrier or a tone alone is no station: a plain click.
 - CWL, CWU, DIGL, DIGU: the peak, on the tune step up to 100 Hz, else on 10 Hz (DIG: off the tone by the click tune
   offset, as a stock click). DRM: no snap.
-- Shift + click: the signal's own centre (AM / SAM: the carrier), on 10 Hz. Alt + click: the exact spot, no snap.
-- No signal near the mouse: the stock click. Inside the passband a click still moves nothing.
+- Shift + click: the signal's own centre, off the step (below). Alt + click: the exact spot, no snap.
+- No signal near the mouse: the stock click. Inside the passband a click without Shift still moves nothing.
+
+**Shift + click** (2026-12-30, as ArtSDR's -ui.22 / -ui.23; the ArtSDR session was asked):
+
+- The centre: AM / SAM the carrier, CW / DIG the tone, FM / DSB the middle of the signal, USB / LSB the voice's carrier
+  (the station finder's, on its grid: the same as without Shift). A carrier, a tone and any signal under 3 columns wide is
+  taken from the FFT's own bins (`ForkSnapFine`), not from the display's columns: the strongest bin within a column and a
+  half (3 bins at least), then a parabola through three. To 10 Hz, or 1 Hz when a bin is under 10 Hz (384 kHz with the
+  largest FFT: 1.46 Hz a bin). With the radio off or just retuned: from the columns, to 10 Hz.
+- It works with SNAP off, with CTUN off, inside the passband and on a filter edge. The press is held (`forkShiftDown` /
+  `forkShiftMove` / `forkShiftUp`): let go within 3 px with Shift still down it is the click; moved further it goes on as the
+  stock drag (the whole filter, its edge, the spectrum); let go without Shift it is a plain click.
+- While Shift is held the line, its tag and the marks show that place, also with SNAP off and inside the passband.
+- The next wheel notch goes back onto the tune step (stock `SnapTune`). Shift + wheel is stock too: a tenth of the step.
+- The bins come from WDSP's `SnapSpectrumTimeout`, as 0 Beat's, on a thread of their own and only while Shift is held,
+  averaged over 0.2 s. Its buffer is never freed: after a timeout the analyzer may still write once.
+- `Common.ShiftKeyDown` (GetKeyState) is the state the calling thread has read from its messages; the display thread reads
+  none. What is drawn uses `ForkSnap.ShiftShown` (GetAsyncKeyState, and only while Thetis is in front).
 
 What is shown, all in the SNAP colour (default ArtSDR's green, 70 225 110):
 
@@ -532,8 +549,8 @@ What is shown, all in the SNAP colour (default ArtSDR's green, 70 225 110):
 - with the mouse near a signal a 2 px line where a click will tune, through the panadapter and the waterfall, and by
   choice beside it the frequency ("7.120.000") as a solid tag, or a box "CLICK 7.120.000 AM +46 dB", or nothing. The
   mark under the line gives its label up to the tag. No line where a click would not tune to the mouse (CTUN and
-  click tune both off, the drag strip at the top, the passband, over a spot or a filter edge, while transmitting) or
-  while Alt or a mouse button is held.
+  click tune both off, the passband, a filter edge: those only without Shift; the drag strip at the top, a spot, a
+  notch, while transmitting) or while Alt or a mouse button is held.
 
 Options (Setup > Appearance > Snap; saved in `fork_snap.txt` in the settings folder): Snap, Mark the signals found,
 Show their frequencies, Show where a click will tune (the line only / the line and a CLICK box / the line and the
@@ -560,9 +577,16 @@ test hook), `setup.cs` (1 call).
 
 Test hooks (radio off: a made-up band in place of the spectrum, `ForkSnapTest.cs`): `snaptest` - AM on and off the
 step, Shift, Alt, the SNAP and Marks buttons, the tag / CLICK box, noise as with AVG off, CW, USB, LSB, a carrier alone,
-RX2; it ends
-"snaptest ALL PASS" - and `snapshow[:usb][:rx2]`, the band left up with the mouse on a signal, for a picture.
-Not tried on live signals yet (the radio was not connected on 2026-12-29).
+RX2, Shift with SNAP off / inside the passband / on an edge / with CTUN off and its drags; it ends
+"snaptest ALL PASS" - and `snapshow[:usb][:rx2][:shift]`, the band left up with the mouse on a signal, for a picture.
+`snapbins`: a tone fed to WDSP's analyzer with the radio off; the bins and the columns must put it on its frequency.
+Not tried on live signals yet, and the real Shift key not either (the tests hold it by `ForkSnap.TestShift`).
+
+## The VFO line
+
+The red line of RX1, RX2 and TX is 1 px wide at 100 % and 2 px at 200 %, on whole pixels, as ArtSDR's (2026-12-30, the
+user's wish; `forkVfoLine` in `ForkLook.cs`). Stock: 2 and 4 px, soft on both sides. There is no setting for the width;
+its colour is stock: Setup > Appearance.
 
 ## Keys
 

@@ -705,6 +705,7 @@ namespace Thetis
 		{
 			get
 			{
+				if (ForkSnap.TestShift.HasValue) return ForkSnap.TestShift.Value; // Jull1ano fork: test hooks hold the key
 				return Keyboard.IsKeyDown(Keys.LShiftKey) || Keyboard.IsKeyDown(Keys.RShiftKey);
 			}
 		}

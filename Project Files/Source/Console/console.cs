@@ -45739,6 +45739,7 @@ namespace Thetis
                 {
                     forkSnapTest(parts); // SNAP on a made-up band (ForkSnapTest.cs)
                 }
+                else if (parts[0] == "snapbins") forkSnapBinsTest();
                 else if (parts[0] == "looktest") SetupForm.ForkLookTest(); // the skins' own colours (ForkLookTest.cs)
                 else if (parts[0] == "skinset" && parts.Length > 1) SetupForm.ForkSkinSet(parts[1]);
                 else if (parts[0] == "pbclick")
@@ -52196,7 +52197,10 @@ namespace Thetis
                 case MouseButtons.Left:
 
                     _forkPbHold = 0;
-                    if (forkPassbandDoubleClick(e)) return; // Jull1ano fork: a double-click on the passband: the filter to the mode's width, no drag
+                    int forkShiftRx;
+                    double forkShiftHz;
+                    if (forkShiftOnSignal(e, out forkShiftRx, out forkShiftHz)) _forkDblArmed = false; // Jull1ano fork: Shift + click on a signal is no double-click
+                    else if (forkPassbandDoubleClick(e)) return; // Jull1ano fork: a double-click on the passband: the filter to the mode's width, no drag
                     bool bOverRX1 = overRX(e.X, e.Y, 1, false);  //MW0LGE
                     bool bOverRX2 = overRX(e.X, e.Y, 2, false);
 
@@ -52470,6 +52474,8 @@ namespace Thetis
                         }
                     }
                     //
+
+                    if (!agc_knee_drag && !agc_hang_drag && !gridminmaxadjust && !gridmaxadjust && forkShiftDown(e)) return; // Jull1ano fork: Shift + click goes to the signal's centre (ForkSnap.cs)
 
                     if (Display.HightlightFilterEdgeRX1 == 0 && Display.HightlightFilterEdgeRX2 == 0 &&
                         !agc_knee_drag &&
@@ -53023,6 +53029,7 @@ namespace Thetis
             if (e.Button != MouseButtons.None) forkMarkUserTune(); // Jull1ano fork: band-aware tuning (dragging)
             if (Display.PausedDisplay) return;
 
+            if (forkShiftMove(sender, e)) return; // Jull1ano fork: Shift pressed on a signal, not moved yet (ForkSnap.cs)
             if (panDragMove(e)) return; // Jull1ano fork: click-or-pan / pan in progress (SmoothPan.cs)
             forkPbMove(e); // Jull1ano fork: a press inside the passband becomes the VFO drag only past a few px
 
@@ -54246,6 +54253,7 @@ namespace Thetis
         {
             forkMarkUserTune(); // Jull1ano fork: band-aware tuning
             if (Display.PausedDisplay) return;
+            if (forkShiftUp(sender, e)) return; // Jull1ano fork: Shift + click on a signal (ForkSnap.cs)
 
             if (e.Button == MouseButtons.Left)
             {

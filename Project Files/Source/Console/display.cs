@@ -9230,6 +9230,7 @@ namespace Thetis
 
             int filter_low, filter_high;
             int center_line_x;
+            float vfo_line_x; // Jull1ano fork: the same, not cut to a whole pixel
 
             if (rx == 1)
             {
@@ -9610,16 +9611,19 @@ namespace Thetis
 
                 if (!split_enabled) //MW0LGE_21k8
                 {
-                    center_line_x = (int)((float)(-f_diff - Low + localXit) / width * W); // locked 0 line
+                    vfo_line_x = (float)(-f_diff - Low + localXit) / width * W;
+                    center_line_x = (int)vfo_line_x; // locked 0 line
                 }
                 else
                 {
-                    center_line_x = (int)((float)(-Low + localXit + (localSubDiff)) / width * W); // locked 0 line
+                    vfo_line_x = (float)(-Low + localXit + (localSubDiff)) / width * W;
+                    center_line_x = (int)vfo_line_x; // locked 0 line
                 }
             }
             else
             {
-                center_line_x = (int)((float)(-f_diff - Low) / width * W); // locked 0 line
+                vfo_line_x = (float)(-f_diff - Low) / width * W;
+                center_line_x = (int)vfo_line_x; // locked 0 line
             }
 
             // Draw 0Hz vertical line if visible
@@ -9628,10 +9632,10 @@ namespace Thetis
             {
                 if (center_line_x >= 0 && center_line_x <= W)
                 {
-                    float pw = local_mox ? tx_grid_zero_pen.Width : grid_zero_pen.Width;
                     SharpDX.Direct2D1.Brush pnPen = local_mox ? m_bDX2_tx_grid_zero_pen : m_bDX2_grid_zero_pen;
 
-                    drawLineDX2D(pnPen, center_line_x, nVerticalShift + top, center_line_x, nVerticalShift + H, pw);
+                    if (!bIsWaterfall) _forkVfoLineX = vfo_line_x;
+                    forkVfoLine(pnPen, vfo_line_x, nVerticalShift + top, nVerticalShift + H); // Jull1ano fork: half the stock width, sharp (ForkLook.cs)
                 }
             }
 

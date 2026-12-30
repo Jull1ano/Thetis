@@ -10,7 +10,9 @@ waterfall goes to the signal near the mouse instead of the exact pixel, and the 
   tune step (steps over 25 kHz: on 10 Hz).
 - CW and DIGL / DIGU: the peak, on the tune step up to 100 Hz, else on 10 Hz (DIG: the VFO off the tone by the click
   tune offset, as a stock click).
-- Shift + click: the signal's own centre (AM / SAM: the carrier), off the step. Alt + click: the exact spot, no snap.
+- Shift + click: the signal's own centre (AM / SAM: the carrier), off the step, to 10 Hz (1 Hz with FFT bins under
+  10 Hz); it works with SNAP off too, and inside the passband and on a filter edge (a drag from there is the stock one).
+  While Shift is held the line and the marks show that place. Alt + click: the exact spot, no snap.
 - A green triangle over each signal found (the strongest 40) with the frequency a click on it tunes (kHz); with the
   mouse near a signal a 2 px green line on it and, by choice, the frequency as a tag or a "CLICK <freq> <mode> +dB" box.
 
@@ -48,10 +50,30 @@ namespace Thetis
             set { _colour = value.ToArgb(); }
         }
 
-        // tests: the keys as if held (null: the real keyboard)
+        // The keys. Common.ShiftKeyDown (GetKeyState) is what the window's own thread has read from its messages: the
+        // display thread, which draws the line and the marks, reads none and does not see the key. These ask for the key
+        // itself; what is drawn follows it only while Thetis is the program in front (Shift typed elsewhere is not for it).
+        // tests: as if held or not (null: the real keyboard)
         public static bool? TestShift, TestAlt;
-        public static bool ShiftDown { get { return TestShift ?? Common.ShiftKeyDown; } }
-        public static bool AltDown { get { return TestAlt ?? Common.AltlKeyDown; } }
+        public static bool ShiftDown { get { return TestShift ?? keyDown(0x10); } }
+        public static bool AltDown { get { return TestAlt ?? keyDown(0x12); } }
+        public static bool ShiftShown { get { return TestShift ?? (keyDown(0x10) && inFront()); } }
+        public static bool AltShown { get { return TestAlt ?? (keyDown(0x12) && inFront()); } }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+        private static readonly uint _ownProcess = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        private static bool keyDown(int vKey) { return (GetAsyncKeyState(vKey) & 0x8000) != 0; }
+        private static bool inFront()
+        {
+            uint pid;
+            GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+            return pid == _ownProcess;
+        }
 
         // switched by a button or in Setup: the other one follows
         public static event Action Changed;
@@ -131,7 +153,188 @@ namespace Thetis
         public double PassWidthHz;  // the filter's width
         public double VfoOffsetHz;  // VFO = signal + this
         public string Name;         // for the CLICK box
+        public int Rx;              // whose FFT bins a Shift snap may ask (0: none)
+        public double ZeroHz;       // the frequency of the FFT's middle bin
         public bool Ssb { get { return Usb || Lsb; } }
+    }
+
+    // ------------------------------------------------------------------------------------------------ the FFT's own bins
+    // With Shift held a carrier is found on the analyzer's FFT bins (tens of Hz), not on the display's columns (about
+    // 100 Hz each at a usual zoom, a kHz and more at the full span), as in ArtSDR. The bins are fetched only while they
+    // are wanted, on a thread of their own (each fetch waits for the next FFT), and averaged over about 0.2 s, so that
+    // noise does not move the peak from one FFT to the next.
+    public static class ForkSnapFine
+    {
+        // tests: the bins of a made-up band (power, lowest frequency first, zeroHz at the middle one)
+        public delegate bool Source(int rx, double zeroHz, out double[] power, out double binHz);
+        public static volatile Source Test;
+
+        private const int MaxFft = 262144;      // what the analyzers are made for (ChannelMaster's cmaster.c)
+        private const double FreshSec = 0.5, AverageSec = 0.2, WantSec = 0.5;
+
+        private sealed class Bins
+        {
+            public readonly object Sync = new object();
+            public double[] Power = new double[0], Next = new double[0];
+            public int N;                       // 0: none yet
+            public double BinHz, ZeroHz, T;     // the middle bin is on ZeroHz; T: when
+            // the analyzer writes here. Never freed, and always the largest size: after a timeout it may still write once
+            public IntPtr Raw = IntPtr.Zero;
+            public double WantUntil = -1.0;
+        }
+        private static readonly Bins[] _bins = { new Bins(), new Bins() };
+        private static readonly System.Threading.AutoResetEvent _wake = new System.Threading.AutoResetEvent(false);
+        private static readonly object _startSync = new object();
+        private static System.Threading.Thread _thread;
+        private static bool _logged;
+
+        // the bins of receiver rx are of use for the next half second
+        public static void Want(int rx)
+        {
+            Bins b = _bins[rx == 2 ? 1 : 0];
+            lock (b.Sync) b.WantUntil = Display.ForkSnapNowSec + WantSec;
+            lock (_startSync)
+            {
+                if (_thread == null)
+                {
+                    _thread = new System.Threading.Thread(run);
+                    _thread.Name = "ForkSnapFine";
+                    _thread.IsBackground = true;
+                    _thread.Start();
+                }
+            }
+            _wake.Set();
+        }
+
+        // a click: wait up to ms for the first bins, if none are here yet and some can come
+        public static void WaitFresh(int rx, int ms)
+        {
+            Want(rx);
+            Bins b = _bins[rx == 2 ? 1 : 0];
+            if (Test == null && !Display.console.PowerOn) return;
+            double end = Display.ForkSnapNowSec + ms * 0.001;
+            while (Display.ForkSnapNowSec < end)
+            {
+                double zero;
+                if (!Display.ForkSnapZeroHz(rx, out zero)) return;
+                lock (b.Sync) if (usable(b, zero)) return;
+                System.Threading.Thread.Sleep(5);
+            }
+        }
+
+        private static bool usable(Bins b, double zeroHz)
+        {
+            return b.N > 0 && Display.ForkSnapNowSec - b.T <= FreshSec && Math.Abs(b.ZeroHz - zeroHz) <= 0.5;
+        }
+
+        private static void run()
+        {
+            while (true)
+            {
+                bool any = false;
+                for (int rx = 1; rx <= 2; rx++)
+                {
+                    Bins b = _bins[rx - 1];
+                    lock (b.Sync) if (Display.ForkSnapNowSec > b.WantUntil) continue;
+                    any = true;
+                    try { fetch(rx, b); }
+                    catch (Exception ex)
+                    {
+                        if (!_logged) { _logged = true; HighDpi.Log("snap bins: " + ex.Message); }
+                    }
+                }
+                if (any) System.Threading.Thread.Sleep(15);
+                else _wake.WaitOne();
+            }
+        }
+
+        private static unsafe void fetch(int rx, Bins b)
+        {
+            Console c = Display.console;
+            double zero, zero1, binHz;
+            if (c == null || !Display.ForkSnapZeroHz(rx, out zero)) return;
+            double[] p;
+            int n;
+            Source test = Test;
+            if (test != null)
+            {
+                if (!test(rx, zero, out p, out binHz) || p == null || p.Length < 16 || binHz <= 0.0) return;
+                n = p.Length;
+            }
+            else
+            {
+                if (!c.PowerOn && !_testRun) return;    // no FFTs then
+                SpecHPSDR spec = c.specRX.GetSpecRX(rx - 1);
+                n = spec.FFTSize;
+                if (n < 16 || n > MaxFft || spec.Stitches != 1 || spec.SampleRate <= 0) return;
+                binHz = (double)spec.SampleRate / n;
+                if (b.Raw == IntPtr.Zero) b.Raw = System.Runtime.InteropServices.Marshal.AllocHGlobal(MaxFft * 2 * sizeof(double));
+                double* raw = (double*)b.Raw;
+                int got = 0;
+                if (!c._spectrum_mutex.WaitOne(100)) return;    // as 0 BEAT: one asks the analyzer at a time
+                try { SpecHPSDRDLL.SnapSpectrumTimeout(rx - 1, 0, 0, raw, 250, ref got); }
+                finally { c._spectrum_mutex.ReleaseMutex(); }
+                if (got == 0) return;
+                if (b.Next.Length != n) b.Next = new double[n];
+                p = b.Next;
+                for (int i = 0; i < n; i++) p[i] = raw[2 * i] * raw[2 * i] + raw[2 * i + 1] * raw[2 * i + 1];
+            }
+            // the receiver moved meanwhile: not known which frequency these bins are of
+            if (!Display.ForkSnapZeroHz(rx, out zero1) || Math.Abs(zero1 - zero) > 0.5) return;
+            double now = Display.ForkSnapNowSec;
+            lock (b.Sync)
+            {
+                if (b.N == n && b.Power.Length == n && b.BinHz == binHz && usable(b, zero))
+                {
+                    double k = 1.0 - Math.Exp(-(now - b.T) / AverageSec);
+                    double[] avg = b.Power;
+                    for (int i = 0; i < n; i++) avg[i] += k * (p[i] - avg[i]);
+                }
+                else
+                {
+                    if (b.Power.Length != n) b.Power = new double[n];
+                    Array.Copy(p, b.Power, n);
+                }
+                b.N = n;
+                b.BinHz = binHz;
+                b.ZeroHz = zero;
+                b.T = now;
+            }
+        }
+
+        // tests: fetch with the radio off too (the test feeds the analyzer itself)
+        private static volatile bool _testRun;
+        public static void TestRun(bool on) { _testRun = on; }
+
+        // The strongest bin within reachHz (3 bins at least) of nearHz, between bins a parabola through the three around
+        // it. false: no bins of now (the radio off, or the receiver just moved)
+        public static bool Peak(int rx, double zeroHz, double nearHz, double reachHz, out double hz, out double binHz)
+        {
+            hz = nearHz;
+            binHz = 0.0;
+            if (rx < 1 || rx > 2) return false;
+            Bins b = _bins[rx - 1];
+            lock (b.Sync)
+            {
+                if (!usable(b, zeroHz)) return false;
+                double bw = b.BinHz, reach = Math.Max(reachHz, 3.0 * bw);
+                double[] p = b.Power;
+                int mid = b.N / 2;
+                int i0 = Math.Max(1, (int)Math.Floor((nearHz - reach - zeroHz) / bw) + mid);
+                int i1 = Math.Min(b.N - 2, (int)Math.Ceiling((nearHz + reach - zeroHz) / bw) + mid);
+                if (i0 > i1) return false;
+                int top = i0;
+                for (int i = i0 + 1; i <= i1; i++)
+                    if (p[i] > p[top]) top = i;
+                double a = db(p[top - 1]), v = db(p[top]), z = db(p[top + 1]), den = a - 2.0 * v + z;
+                double d = den < 0.0 ? Math.Max(-0.5, Math.Min(0.5, 0.5 * (a - z) / den)) : 0.0;
+                hz = zeroHz + (top - mid + d) * bw;
+                binHz = bw;
+                return true;
+            }
+        }
+
+        private static double db(double power) { return 10.0 * Math.Log10(Math.Max(power, 1e-300)); }
     }
 
     // ------------------------------------------------------------------------------------------------ the finder
@@ -356,6 +559,7 @@ namespace Thetis
 
                 bool tone = m.Cw || m.Dig;
                 double sig;
+                double q = hpp >= 10.0 ? 10.0 : 1.0;    // Shift: as finely as the trace tells it
                 if (tone || hi - lo < 3 || (exact && m.Carrier))
                 {
                     double d = 0.0; // the peak between columns (a parabola through the three around it)
@@ -367,6 +571,12 @@ namespace Thetis
                             d = Math.Max(-0.5, Math.Min(0.5, 0.5 * (a - cc) / den));
                     }
                     sig = _start + (best + d + 0.5) * hpp;
+                    double fine, binHz;
+                    if (exact && ForkSnapFine.Peak(m.Rx, m.ZeroHz, sig, 1.5 * hpp, out fine, out binHz))
+                    {
+                        sig = fine;     // the carrier on the FFT's own bins, within a column and a half of the column's
+                        q = binHz >= 10.0 ? 10.0 : 1.0;
+                    }
                 }
                 else
                 {
@@ -376,7 +586,6 @@ namespace Thetis
                 double v0 = sig + m.VfoOffsetHz;
                 if (exact)
                 {
-                    double q = hpp >= 10.0 ? 10.0 : 1.0;   // as finely as the trace tells it
                     tuneHz = onStep(v0, q);
                 }
                 else if (tone)
@@ -973,6 +1182,15 @@ namespace Thetis
             return true;
         }
 
+        // the frequency, as the scale labels it, of the middle of receiver rx's FFT
+        public static bool ForkSnapZeroHz(int rx, out double zeroHz)
+        {
+            double width;
+            if (!forkSnapView(rx, out zeroHz, out width)) return false;
+            zeroHz -= rx == 1 ? rx_display_low : rx2_display_low;
+            return true;
+        }
+
         private static ForkSnapMode forkSnapMode(int rx)
         {
             DSPMode mode = rx == 1 ? rx1_dsp_mode : rx2_dsp_mode;
@@ -984,6 +1202,12 @@ namespace Thetis
             m.Usb = mode == DSPMode.USB;
             m.Lsb = mode == DSPMode.LSB;
             m.Carrier = mode == DSPMode.AM || mode == DSPMode.SAM;
+            double zero;
+            if (ForkSnapZeroHz(rx, out zero))
+            {
+                m.Rx = rx;
+                m.ZeroHz = zero;
+            }
             m.PassWidthHz = Math.Abs(rx == 1 ? rx1_filter_high - rx1_filter_low : rx2_filter_high - rx2_filter_low);
             try
             {
@@ -1060,10 +1284,17 @@ namespace Thetis
             _d2dRenderTarget.FillRectangle(new SharpDX.RectangleF(x - 0.5f, y - 0.5f, w, h), b);
         }
 
-        // would a left click at the mouse tune receiver rx to the mouse (and so to a snapped signal)?
-        private static bool forkSnapClickTunes(int rx, int W, int cx, int cy)
+        // Would a left click at the mouse tune receiver rx to the mouse (and so to a snapped signal)? shift: a Shift + click
+        // on a signal does so inside the passband, on a filter edge and with CTUN off as well.
+        public static bool ForkSnapClickTunes(int rx, int W, int cx, int cy, bool shift)
         {
             if (_spot_highlighted) return false;
+            if (shift)
+            {
+                if (HighlightNotch != null) return false;           // the press is the notch's
+                if (rx == 1 ? m_bHighlightNumberScaleRX1 : m_bHighlightNumberScaleRX2) return false;
+                return cy >= (rx == 2 ? displayTargetHeight / 2 : 0) + HighDpi.Px(15);     // the drag strip
+            }
             bool crosshair = current_click_tune_mode != ClickTuneMode.Off;
             bool ctun = rx == 1 ? _rx1ClickDisplayCTUN : _rx2ClickDisplayCTUN;
             if (!crosshair && !ctun) return false;                  // a press there drags the spectrum
@@ -1093,7 +1324,9 @@ namespace Thetis
             ForkSnapEngine eng = _forkSnap[ri];
             _forkSnapCursor[ri].Valid = false;
             double start, width;
-            if ((!ForkSnap.On && !ForkSnap.Marks) || local_mox || n < 8 || W <= 0 || !forkSnapView(rx, out start, out width))
+            // fed with SNAP and Marks off too: Shift asks for a signal at any moment, and the held levels and the stations
+            // need a second or two of the band
+            if (local_mox || n < 8 || W <= 0 || !forkSnapView(rx, out start, out width))
             {
                 eng.Reset();
                 if (_forkSnapDrawn[ri].Length != 0) _forkSnapDrawn[ri] = new ForkSnapEngine.Mark[0];
@@ -1115,7 +1348,7 @@ namespace Thetis
 
             float sc = Math.Max(1f, HighDpi.Scale);
             int r = forkSnapRadiusCols();
-            bool exact = ForkSnap.ShiftDown;
+            bool exact = ForkSnap.ShiftShown;
             Color colour = ForkSnap.Colour;
             SharpDX.Direct2D1.Brush ink = getDXBrushForColour(colour);
             float yTop = nVerticalShift, yBottom = nVerticalShift + H;
@@ -1127,7 +1360,8 @@ namespace Thetis
             float lineAbove = 0f;
             int cx = display_cursor_x, cy = display_cursor_y;
             bool mine = cx >= 0 && cx < W && cy >= 0 && (_rx2_enabled ? (cy > displayTargetHeight / 2) == (rx == 2) : rx == 1);
-            if (ForkSnap.On && mine && ink != null && !ForkSnap.AltDown && Control.MouseButtons == MouseButtons.None && forkSnapClickTunes(rx, W, cx, cy))
+            if (exact && (mine || ForkSnap.Marks)) ForkSnapFine.Want(rx);
+            if ((ForkSnap.On || exact) && mine && ink != null && !ForkSnap.AltShown && Control.MouseButtons == MouseButtons.None && ForkSnapClickTunes(rx, W, cx, cy, exact))
                 lineOn = eng.SnapAt(start + (cx + 0.5) / W * width, r, m, exact, t, out lineTune, out lineAbove);
 
             // ---- the marks: the triangles first, then the labels, strongest signal first, each over its triangle, else
@@ -1262,7 +1496,7 @@ namespace Thetis
         private static void forkSnapWaterfall(int rx, int nVerticalShift, int W, int H)
         {
             int ri = rx == 2 ? 1 : 0;
-            if (!ForkSnap.On || !_forkSnapCursor[ri].Valid || _forkSnapCursor[ri].Frame != m_dElapsedFrameStart) return;
+            if (!_forkSnapCursor[ri].Valid || _forkSnapCursor[ri].Frame != m_dElapsedFrameStart) return;
             SharpDX.Direct2D1.Brush ink = getDXBrushForColour(ForkSnap.Colour);
             forkSnapFill(ink, _forkSnapCursor[ri].X, nVerticalShift, _forkSnapCursor[ri].LineW, H);
         }
@@ -1272,7 +1506,8 @@ namespace Thetis
     public partial class Console
     {
         // A left press at x on receiver rx's panadapter / waterfall that tunes to the mouse (freq, MHz): with SNAP on and a
-        // signal near the mouse, that signal's frequency instead. Shift: its own centre, off the step. Alt: the exact spot.
+        // signal near the mouse, that signal's frequency instead. Alt: the exact spot. (With Shift the press never comes
+        // here over a signal: forkShiftDown below.)
         private double forkSnapClick(int rx, int x, bool fromMouse, double freq)
         {
             if (!fromMouse || !ForkSnap.On || _mox || ForkSnap.AltDown) return freq;
@@ -1280,6 +1515,77 @@ namespace Thetis
             float above;
             if (!Display.ForkSnapAtX(rx, x, pnlDisplay.Width, ForkSnap.ShiftDown, out tune, out above)) return freq;
             return Math.Round(tune * 1e-6, 6);
+        }
+
+        // Shift + click on a signal (as ArtSDR): the VFO on the signal's own centre, off the tune step, wherever the signal
+        // is - inside the passband, on a filter edge, SNAP and CTUN on or off. Those presses start a drag in stock Thetis
+        // (the filter, its edge, the VFO, the spectrum), and still do: the press is held, and let go within 3 px with Shift
+        // still down it is the click; moved further, or let go without Shift, it goes on as if it had not been held.
+        private MouseEventArgs _forkShiftPress;     // the press held, else null
+        private int _forkShiftRx;
+        private double _forkShiftHz;                // where the click would go, as found at the press
+        private bool _forkShiftPass;                // that press on its way to the stock handler
+
+        private bool forkShiftOnSignal(MouseEventArgs e, out int rx, out double tuneHz)
+        {
+            rx = rx2_enabled && e.Y > pnlDisplay.Height / 2 ? 2 : 1;
+            tuneHz = 0.0;
+            if (_forkShiftPass || _mox || !ForkSnap.ShiftDown || ForkSnap.AltDown) return false;
+            DisplayMode d = Display.CurrentDisplayMode;
+            if (d != DisplayMode.PANADAPTER && d != DisplayMode.WATERFALL && d != DisplayMode.PANAFALL && d != DisplayMode.PANASCOPE) return false;
+            if (!Display.ForkSnapClickTunes(rx, pnlDisplay.Width, e.X, e.Y, true)) return false;
+            float above;
+            return Display.ForkSnapAtX(rx, e.X, pnlDisplay.Width, true, out tuneHz, out above);
+        }
+
+        // in pnlDisplay_MouseDown, once nothing else (a notch, the AGC lines, the dBm scale ...) took the press
+        private bool forkShiftDown(MouseEventArgs e)
+        {
+            _forkShiftPress = null;
+            if (!forkShiftOnSignal(e, out _forkShiftRx, out _forkShiftHz)) return false;
+            ForkSnapFine.Want(_forkShiftRx);
+            _forkShiftPress = e;
+            return true;
+        }
+
+        private void forkShiftPassOn(object sender)
+        {
+            MouseEventArgs press = _forkShiftPress;
+            _forkShiftPress = null;
+            _forkShiftPass = true;
+            try { pnlDisplay_MouseDown(sender, press); }
+            finally { _forkShiftPass = false; }
+        }
+
+        // first in pnlDisplay_MouseMove; true: the press is still held, the move is nobody's
+        private bool forkShiftMove(object sender, MouseEventArgs e)
+        {
+            if (_forkShiftPress == null) return false;
+            if ((e.Button & MouseButtons.Left) == 0) { _forkShiftPress = null; return false; }
+            if (Math.Abs(e.X - _forkShiftPress.X) < HighDpi.Px(PAN_DRAG_THRESHOLD_PX) &&
+                Math.Abs(e.Y - _forkShiftPress.Y) < HighDpi.Px(PAN_DRAG_THRESHOLD_PX)) return true;
+            forkShiftPassOn(sender);
+            return false;
+        }
+
+        // first in pnlDisplay_MouseUp; true: it was the Shift + click, done
+        private bool forkShiftUp(object sender, MouseEventArgs e)
+        {
+            if (_forkShiftPress == null || e.Button != MouseButtons.Left) return false;
+            if (!ForkSnap.ShiftDown) { forkShiftPassOn(sender); return false; }     // a plain click after all
+            MouseEventArgs press = _forkShiftPress;
+            _forkShiftPress = null;
+            int rx = _forkShiftRx;
+            ForkSnapFine.WaitFresh(rx, 150);
+            double tune;
+            float above;
+            if (!Display.ForkSnapAtX(rx, press.X, pnlDisplay.Width, true, out tune, out above)) tune = _forkShiftHz;
+            double mhz = Math.Round(tune * 1e-6, 6);
+            bool redCross = current_click_tune_mode == ClickTuneMode.VFOB;  // the VFO each click tune mode tunes, as stock
+            if (rx2_enabled && redCross && (chkVFOSplit.Checked || chkEnableMultiRX.Checked)) VFOASubFreq = mhz;
+            else if (rx2_enabled ? rx == 2 : redCross) VFOBFreq = mhz;
+            else VFOAFreq = mhz;
+            return true;
         }
     }
 
@@ -1379,7 +1685,7 @@ namespace Thetis
             btnDef.Click += (s, e) => clr.Color = Color.FromArgb(255, ForkSnap.DefaultColour);
             enable();
             toolTip1.SetToolTip(chkOn, "A click on the panadapter or the waterfall tunes to the signal within 8 px of the mouse, not to the exact pixel.\r\n" +
-                "Shift + click: the signal's own centre, off the tune step. Alt + click: the exact spot, no snap.");
+                "Shift + click: the signal's own centre, off the tune step (with Snap off too). Alt + click: the exact spot, no snap.");
             toolTip1.SetToolTip(chkMarks, "A small triangle over each signal found (the strongest 40 in view)");
             toolTip1.SetToolTip(chkFreqs, "Over each triangle the frequency a click on it tunes, in kHz");
             toolTip1.SetToolTip(cmb, "With the mouse near a signal a line shows where a click will tune. Beside it: nothing,\r\n" +
@@ -1397,7 +1703,8 @@ namespace Thetis
                 "USB, LSB: the voice the mouse is in; the VFO goes to its carrier, beside the voice (on the tune step from 500 Hz to 1 kHz, " +
                 "else on 500 Hz). A carrier alone is no station.\r\n" +
                 "CW, DIGL, DIGU: the peak, on the tune step up to 100 Hz, else on 10 Hz.\r\n" +
-                "Shift + click: the signal's own centre (AM: the carrier), off the step. Alt + click: the exact spot.\r\n" +
+                "Shift + click: the signal's own centre (AM: the carrier) to 10 Hz, off the step - with Snap off too, and inside " +
+                "the passband. The next wheel notch goes back onto the step. Alt + click: the exact spot.\r\n" +
                 "A click tunes to the mouse with CTUN on (or with click tune on); inside the passband a click moves nothing, as before.",
                 12, 20, 676, 124);
             tp.Controls.Add(how);

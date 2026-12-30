@@ -159,7 +159,16 @@ namespace Thetis
             if (!ForkSdruno.Fill || m_bUseLinearGradient || x < 0 || x >= W || n < 1) return;
             float y = (grid_max - (data[Math.Min(n - 1, x / Math.Max(1, m_nDecimation))] + offset)) * dbmToPixel;
             if (y >= H) return;
-            drawLineDX2D(m_bDX2_grid_zero_pen, x, nVerticalShift + Math.Max(0f, y), x, nVerticalShift + H, grid_zero_pen.Width);
+            forkVfoLine(m_bDX2_grid_zero_pen, _forkVfoLineX, nVerticalShift + Math.Max(0f, y), nVerticalShift + H);
+        }
+
+        // The VFO line (RX1, RX2 and TX; the panadapter and, when shown there, the waterfall) at x: 1 px wide at 100 %, 2 px
+        // at 200 %, on whole pixels - as ArtSDR's. Stock: twice that, soft on both sides.
+        private static float _forkVfoLineX;     // of the panadapter being drawn, for the piece over the SDRuno fill
+        private static void forkVfoLine(SharpDX.Direct2D1.Brush b, float x, float y0, float y1)
+        {
+            float w = Math.Max(1f, (float)Math.Round(HighDpi.Scale));
+            forkSnapFill(b, (float)Math.Round(x - 0.5f * w), y0, w, y1 - y0);
         }
 
         // the fill brush: ForkSdruno's colours from the panadapter's bottom to its top
