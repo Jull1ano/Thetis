@@ -220,6 +220,14 @@ namespace Thetis
             Action wait = () => { };
             List<Action> plan = new List<Action>();
 
+            if (!show)
+            {
+                double[] hz = { 3728000, 3728500, 3728010, 14000000, 144312500, 531000, 7100000 };
+                string[] want = { "3.728", "3.728.500", "3.728.010", "14.000", "144.312.500", "531", "7.100" };
+                for (int i = 0; i < hz.Length; i++)
+                    report(ForkSnap.Dotted(hz[i]) == want[i], "the tag's text of " + hz[i].ToString("0", ci) + ": \"" + ForkSnap.Dotted(hz[i]) + "\" want \"" + want[i] + "\"");
+            }
+
             // ---- AM, 5 kHz step, CTUN on, the VFO in the middle of the view
             plan.Add(() =>
             {

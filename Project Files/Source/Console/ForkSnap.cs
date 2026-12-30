@@ -127,7 +127,7 @@ namespace Thetis
                                     : (tenths / 10.0).ToString("0.0", CultureInfo.InvariantCulture);
         }
 
-        // 144000000 -> "144.000.000"
+        // The tag's frequency: 3728000 -> "3.728", 3728500 -> "3.728.500" (the Hz only when they are not 000)
         public static string Dotted(double hz)
         {
             string digits = Math.Abs((long)Math.Round(hz, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
@@ -137,7 +137,8 @@ namespace Thetis
                 if (i > 0 && (digits.Length - i) % 3 == 0) sb.Append('.');
                 sb.Append(digits[i]);
             }
-            return sb.ToString();
+            string s = sb.ToString();
+            return s.EndsWith(".000", StringComparison.Ordinal) ? s.Substring(0, s.Length - 4) : s;
         }
     }
 
@@ -1431,7 +1432,8 @@ namespace Thetis
             }
             _forkSnapLabels[ri] = labels;
 
-            // ---- the line: 2 px where a click tunes, and the tag or the CLICK box at its top
+            // ---- the line: 2 px where a click tunes, and beside it the tag or the CLICK box, at the foot of the spectrum
+            // (just over the waterfall), clear of the frequency scale
             string tagText = "";
             if (lineOn)
             {
@@ -1448,7 +1450,7 @@ namespace Thetis
                         _forkSnapCursor[ri].LineW = lineW;
                         _forkSnapCursor[ri].Frame = m_dElapsedFrameStart;
 
-                        float gap = (float)Math.Round(4f * sc), top = yTop + (float)Math.Round(3f * sc);
+                        float gap = (float)Math.Round(4f * sc), foot = yBottom - (float)Math.Round(3f * sc);
                         float padX = (float)Math.Round(5f * sc), padY = (float)Math.Round(2f * sc);
                         if (ForkSnap.Target == 2)
                         {
@@ -1456,7 +1458,7 @@ namespace Thetis
                             tagText = ForkSnap.Dotted(tune);
                             SizeF sz = measureStringDX2D(tagText, _forkSnapTagFont);
                             float w = sz.Width + 2f * padX, h = sz.Height + 2f * padY;
-                            float bx = x0 + lineW + gap;
+                            float bx = x0 + lineW + gap, top = (float)Math.Round(Math.Max(yTop, foot - h));
                             if (bx + w > W) bx = x0 - gap - w;
                             bx = (float)Math.Round(bx);
                             Color solid = Color.FromArgb(255, colour);
@@ -1475,7 +1477,7 @@ namespace Thetis
                             tagText = "CLICK  " + ForkSnap.Dotted(tune) + " " + m.Name + "  +" + Math.Max(0f, above).ToString("0", CultureInfo.InvariantCulture) + " dB";
                             SizeF sz = measureStringDX2D(tagText, _forkSnapBoxFont);
                             float w = sz.Width + 2f * padX, h = sz.Height + 2f * padY;
-                            float bx = x0 + lineW + gap;
+                            float bx = x0 + lineW + gap, top = (float)Math.Round(Math.Max(yTop, foot - h));
                             if (bx + w > W) bx = x0 - gap - w;
                             bx = (float)Math.Round(bx);
                             Color dark = Color.FromArgb(225, colour.R * 12 / 100, colour.G * 12 / 100, colour.B * 12 / 100);
@@ -1688,7 +1690,7 @@ namespace Thetis
                 "Shift + click: the signal's own centre, off the tune step (with Snap off too). Alt + click: the exact spot, no snap.");
             toolTip1.SetToolTip(chkMarks, "A small triangle over each signal found (the strongest 40 in view)");
             toolTip1.SetToolTip(chkFreqs, "Over each triangle the frequency a click on it tunes, in kHz");
-            toolTip1.SetToolTip(cmb, "With the mouse near a signal a line shows where a click will tune. Beside it: nothing,\r\n" +
+            toolTip1.SetToolTip(cmb, "With the mouse near a signal a line shows where a click will tune. Beside it, at the foot of the spectrum: nothing,\r\n" +
                 "a box with the frequency, the mode and how far the signal stands over the noise, or the frequency alone.");
             toolTip1.SetToolTip(clr, "The colour of the marks, the line and the frequency");
             tp.Controls.Add(grp);

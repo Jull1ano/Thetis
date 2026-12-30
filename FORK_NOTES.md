@@ -547,8 +547,10 @@ What is shown, all in the SNAP colour (default ArtSDR's green, 70 225 110):
   it, one or two lines up) and of the frequency scale; where a signal reaches the top its label goes beside the
   triangle, off the signal's own line.
 - with the mouse near a signal a 2 px line where a click will tune, through the panadapter and the waterfall, and by
-  choice beside it the frequency ("7.120.000") as a solid tag, or a box "CLICK 7.120.000 AM +46 dB", or nothing. The
-  mark under the line gives its label up to the tag. No line where a click would not tune to the mouse (CTUN and
+  choice beside it the frequency as a solid tag ("7.120"; the Hz only when they are not 000: "7.120.500"), or a box
+  "CLICK 7.120 AM +46 dB", or nothing. The tag and the box sit at the foot of the panadapter, just over the waterfall,
+  clear of the frequency scale (2026-12-30; before that at the top, always with the Hz). The mark under the line gives
+  its label up to the tag. No line where a click would not tune to the mouse (CTUN and
   click tune both off, the passband, a filter edge: those only without Shift; the drag strip at the top, a spot, a
   notch, while transmitting) or while Alt or a mouse button is held.
 
